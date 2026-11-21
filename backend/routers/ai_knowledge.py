@@ -35,6 +35,16 @@ MINE_WORDS = re.compile(r"\b(my|mine|i\s+(spent|claimed|requested)|my\s+own)\b",
 EXPIRY_WORDS = re.compile(r"\b(expire|expires|expiry|expiring|renew|renewal|valid\s+until)\b", re.I)
 
 
+OVERVIEW_WORDS = re.compile(
+    r"\b(how many|how much|overview|summary|summarise|summarize|dashboard|today|this week|"
+    r"attendance|turnout|headcount|total|totals|stats|statistics|how are we|how is the)\b", re.I)
+
+
+def wants_app_overview(text: str) -> bool:
+    """Is this a question about how the place is running, or just a question?"""
+    return bool(OVERVIEW_WORDS.search(text or ""))
+
+
 def _keywords(text: str) -> list:
     words = [w for w in re.findall(r"[a-zA-Z][a-zA-Z0-9'\-]{2,}", text.lower()) if w not in STOP_WORDS]
     return words[:8]
@@ -81,8 +91,10 @@ async def search_documents(current_user: dict, text: str, limit: int = 4) -> lis
             s += 2
         return -s
 
-    rows.sort(key=score)
-    return rows[:limit]
+    ranked = sorted(((-score(r), r) for r in rows), key=lambda pair: -pair[0])
+    # A single glancing word match is noise — it is how unrelated files ended up
+    # attached to answers. Require a title/tag hit or two body hits.
+    return [r for strength, r in ranked if strength >= 2][:limit]
 
 
 PERSON_FILE_WORDS = re.compile(
@@ -265,7 +277,9 @@ async def answer_data_question(current_user: dict, text: str) -> Optional[dict]:
                     f"{r['title']} — {r.get('currency', '')} {float(r.get('amount') or 0):,.0f} ({r.get('status')})"
                     for r in mine["requests"][:5]))
             return {"denied": False, "facts": "\n".join(lines), "scope": "own",
-                    "preamble": f"As {role} you can see your own accounts and claims, not the organisation's totals."}
+                    "preamble": (f"This person is {role}: they may not see the organisation's totals, only their own. "
+                                 "Say that in one short sentence, then give them their own figures above — "
+                                 "it is the closest answer they are allowed to have.")}
         return {"denied": True, "answer": (
             f"I can't share what the organisation spent — as {role} you don't have finance access, and the ledger "
             "is limited to finance staff and directors. If you're meant to see a particular account, a director "
@@ -574,11 +588,28 @@ def _source_allowed(src: dict, current_user: dict) -> bool:
     return True
 
 
-async def search_app_records(current_user: dict, text: str, per_source: int = 3, total: int = 10) -> list:
-    """Everything else in the app this person may see — people, cases, events,
-    stock, sales, requests — searched in one pass, org-scoped by the database
-    wrapper so one organisation's records never leak into another's answers."""
-    words = _keywords(text)
+# Words that name the app's furniture rather than a thing in it. Searching on
+# these is what turned "how do I add a new member?" into a list of members.
+RECORD_STOP = {
+    "member", "members", "membership", "staff", "person", "people", "child", "children", "kid", "kids",
+    "family", "families", "event", "events", "meeting", "programme", "program", "document", "documents",
+    "file", "files", "paperwork", "record", "records", "product", "products", "stock", "item", "items",
+    "sale", "sales", "receipt", "case", "cases", "request", "requests", "report", "reports", "account",
+    "accounts", "payment", "payments", "expense", "expenses", "income", "resource", "resources",
+    "add", "new", "create", "update", "edit", "delete", "open", "close", "login", "sign", "page",
+    "system", "app", "application", "organisation", "organization", "here", "there", "help", "please",
+}
+
+
+async def search_app_records(current_user: dict, text: str, per_source: int = 6, total: int = 8) -> list:
+    """Records this person may see that genuinely name what was asked about.
+
+    Deliberately narrow: only words that name a *thing* (not the app's own
+    vocabulary), matched on word boundaries, ranked by how many of those words a
+    row actually contains. A question that names nothing specific gets nothing —
+    an answer should never be padded with whatever brushed past the question.
+    """
+    words = [w for w in _keywords(text) if len(w) >= 4 and w not in RECORD_STOP]
     if not words:
         return []
     found = []
@@ -587,20 +618,27 @@ async def search_app_records(current_user: dict, text: str, per_source: int = 3,
             continue
         ors = []
         for w in words:
-            rx = {"$regex": re.escape(w), "$options": "i"}
+            rx = {"$regex": rf"\b{re.escape(w)}", "$options": "i"}
             ors += [{f: rx} for f in src["fields"]]
         try:
             rows = await db[src["col"]].find(
                 {"$or": ors, "is_deleted": {"$ne": True}, "deleted": {"$ne": True}}, {"_id": 0}
-            ).limit(per_source).to_list(per_source)
+            ).limit(40).to_list(40)
         except Exception as e:
             logger.warning(f"App search on {src['col']} failed: {e}")
             continue
-        for r in rows:
+
+        def hits(row):
+            hay = " ".join(str(row.get(f) or "") for f in src["fields"]).lower()
+            return sum(1 for w in words if re.search(rf"\b{re.escape(w)}", hay))
+
+        for row in sorted(rows, key=lambda r: -hits(r))[:per_source]:
+            if len(found) >= total:
+                break
             try:
-                found.append(f"[{src['label']}] {src['line'](r)}")
+                found.append(f"[{src['label']}] {src['line'](row)}")
             except Exception:
-                found.append(f"[{src['label']}] {r.get('name') or r.get('title') or r.get('id')}")
+                found.append(f"[{src['label']}] {row.get('name') or row.get('title') or row.get('id')}")
     return found[:total]
 
 

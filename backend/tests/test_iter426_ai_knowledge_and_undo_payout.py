@@ -157,7 +157,7 @@ def test_a_staff_member_with_their_own_account_gets_their_own_figures(org):
             "id": f"facc_{TAG}", "user_id": STAFF["id"], "account_ids": [ACCTS["fees"]["id"]]}))
     out = _run(kb.answer_data_question(STAFF, "how much have I spent this month?"))
     assert out["denied"] is False
-    assert "your own" in out["preamble"].lower()
+    assert "only their own" in out["preamble"].lower()
     assert ACCTS["fees"]["name"] in out["facts"]
 
 

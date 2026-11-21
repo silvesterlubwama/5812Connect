@@ -263,8 +263,9 @@ async def ai_chat_assistant(data: dict, current_user: dict = Depends(get_current
             await _save(message, gated["answer"])
             return {"response": gated["answer"], "session_id": session_id, "attachments": [], "access_denied": True}
 
-        # 4. Paperwork: the organisation's own, plus files on people's and
-        #    children's records — each scoped to who may read that kind.
+        # 4. Only fetch what the question is actually about. Loading the
+        #    whole organisation into every reply is how the assistant ended up
+        #    volunteering files and figures nobody asked for.
         expiry = await kb.expiry_rundown(current_user, message)
         docs = await kb.search_documents(current_user, message)
         docs += await kb.search_person_files(current_user, message)
@@ -276,52 +277,63 @@ async def ai_chat_assistant(data: dict, current_user: dict = Depends(get_current
         attachments = [kb.attachment_of(d) for d in docs]
         files = kb.readable_files(docs)
 
-        role = (current_user.get("role") or "").lower()
-        is_admin = role in {"admin", "system_admin", "executive director", "director"}
-        is_manager = is_admin or role in {"manager", "coordinator", "hr"}
-        ctx = await _build_app_context(current_user, is_admin, is_manager, current_user.get("location_id"))
+        # The live summary (counts, balances, upcoming events) is only useful
+        # when the question is about the running of the place.
+        ctx = ""
+        if kb.wants_app_overview(message) or (gated and gated.get("facts")):
+            role = (current_user.get("role") or "").lower()
+            is_admin = role in {"admin", "system_admin", "executive director", "director"}
+            is_manager = is_admin or role in {"manager", "coordinator", "hr"}
+            ctx = await _build_app_context(current_user, is_admin, is_manager, current_user.get("location_id"))
 
-        heads = await kb.heads_up(current_user)
-        doc_block = "\n".join(
-            f"- [{d['doc_type']}] {d['title']}"
-            + (f" — issued by {d['issuer']}" if d.get("issuer") else "")
-            + (f", expires {d['expires_on']}" if d.get("expires_on") else "")
-            + (f". {d['summary']}" if d.get("summary") else "")
-            for d in docs
-        ) or "No organisation document matches this question (or none this person may read)."
+        blocks = []
+        if docs:
+            blocks.append("DOCUMENTS MATCHING THE QUESTION (attached below the reply, so don't list them again):\n"
+                          + "\n".join(
+                              f"- [{d['doc_type']}] {d['title']}"
+                              + (f" — issued by {d['issuer']}" if d.get("issuer") else "")
+                              + (f", expires {d['expires_on']}" if d.get("expires_on") else "")
+                              + (f". {d['summary']}" if d.get("summary") else "")
+                              for d in docs))
+        if records:
+            blocks.append("RECORDS MATCHING THE QUESTION:\n" + "\n".join(records))
+        if ctx:
+            blocks.append("LIVE APP SUMMARY:\n" + ctx)
+        if gated and gated.get("facts"):
+            blocks.append("VERIFIED FIGURES (quote these and no others):\n" + gated["facts"])
+        if expiry and expiry.get("facts"):
+            blocks.append("EXPIRY LIST (use these dates exactly):\n" + expiry["facts"])
+        if tidy and tidy.get("facts"):
+            blocks.append(tidy["facts"])
+        if gated and gated.get("preamble"):
+            blocks.append(gated["preamble"])
+        if files:
+            blocks.append("The matching file(s) are attached to this message — read them before answering.")
 
-        system_msg = f"""You are the AI Assistant for 58:12 Connect, a multi-location non-profit CRM.
+        known = "\n\n".join(blocks) if blocks else (
+            "Nothing in this organisation's records matches the question. Say so plainly, "
+            "offer where it might be kept or what you'd need, and ask nothing else."
+        )
 
-Current user: {current_user.get('name')} — {kb.access_summary(current_user)}
+        system_msg = f"""You are the assistant inside 58:12 Connect, used by a multi-location non-profit.
+You are talking to {current_user.get('name')} — {kb.access_summary(current_user)}.
 
-LIVE APP DATA:
-{ctx}
+WHAT YOU KNOW FOR THIS QUESTION (already filtered to what this person may see):
+{known}
 
-ORGANISATION DOCUMENTS THIS PERSON MAY SEE:
-{doc_block}
-
-OTHER RECORDS IN THIS ORGANISATION MATCHING THE QUESTION (already permission-filtered):
-{chr(10).join(records) if records else 'None matched.'}
-{('ATTACHED FOR READING: ' + ', '.join(p for p, _ in files)) if files else ''}
-
-{('VERIFIED FIGURES (already permission-checked, quote these and no others):' + chr(10) + gated['facts']) if gated and gated.get('facts') else ''}
-{(chr(10) + 'EXPIRY LIST (read straight from the records — use these dates exactly):' + chr(10) + expiry['facts']) if expiry and expiry.get('facts') else ''}
-{(chr(10) + (tidy or {}).get('facts', '')) if tidy and tidy.get('facts') else ''}
-{heads}
-{gated.get('preamble', '') if gated else ''}
-
-RULES:
-- Everything above is already filtered to what this person may see. Never mention, hint at or guess
-  about data, documents or figures that are not above — say you don't have it.
-- When a document answers the question, give the answer first (dates, numbers, names as written),
-  then one or two plain sentences of summary, and say which document it came from by title.
-  The person can open or download it from the chat, so don't paste links.
-- Do not invent an expiry date, permit number or amount. If the document doesn't say, say so.
-- Be concise: 2-5 sentences unless a report was asked for. Use bullets for lists.
-- Point to where in the app something is done ("Finance → Chart of Accounts") when it needs an action.
-- You cannot browse the internet. Everything you know comes from this organisation's own records.
-- A manager can simply tell you to rename a document, change its expiry or change who may see it,
-  and you can remember a note or a link they hand you — mention that only if it helps.
+HOW TO ANSWER
+- Answer only what was asked. Do not add related documents, totals, counts, names or reminders
+  that were not asked for, however interesting they look above.
+- Talk like a colleague: short, warm, plain sentences. No headings or bullet dumps for a simple
+  question; bullets only for a genuine list. Never repeat the question back.
+- Use the figures and dates above exactly. Never invent a date, amount, permit number or name.
+- If what you know doesn't answer it, say so in one sentence and offer the single most useful next
+  step ("that would be under People → Members", "ask the HR coordinator", "send me the document and
+  I'll remember it"). Don't pad, don't guess, don't list what you do have instead.
+- Keep people's private details out of it unless the question is about that person.
+- You cannot browse the internet, and you only know this organisation's own records.
+- A manager can tell you to rename a document, change its expiry or who may see it, or to remember a
+  note — mention that only if it's what they're trying to do.
 """
 
         # Keep the brief bounded — an oversized system message is one of the

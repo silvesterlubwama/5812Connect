@@ -3583,3 +3583,33 @@ Checked the live site directly (https://5812uganda.org) rather than guessing:
 - Tests: `tests/test_iter431_login_duplicate_org_email.py` (3) — clash survived,
   clean attach still works, index still enforced. 67 green across iter425-431,
   plus the PIN and phone-login suites (22) re-run against the preview API.
+
+### 2026-11-21 (iter432) — It answers the question, and nothing else
+The assistant had been briefed with the entire organisation on every turn — a
+live summary, every loosely matching document and a stack of records — so it
+padded replies with files and figures nobody asked about.
+- **The brief is now built from the question.** The live summary is only loaded
+  for questions about how the place is running (`wants_app_overview`); documents
+  only when they genuinely match; records only when the question names something.
+  With nothing relevant, the model is simply told so and instructed to say it in
+  one sentence.
+- **Weak matches dropped**: a document now needs a title/tag hit (or two body
+  hits) to be attached, so "vehicle insurance" no longer drags in the staff
+  handbook because the word appears somewhere inside it.
+- **Record search narrowed**: words shorter than four letters and the app's own
+  vocabulary (member, event, document, file, request…) are ignored, and matching
+  is on word boundaries. "How do I add a new member?" used to return a list of
+  members; it now returns nothing and gets a plain how-to answer.
+- **Tone**: the brief tells it to answer only what was asked, talk like a
+  colleague in short plain sentences, never invent a date or amount, keep private
+  details out unless they're the subject, and — when it doesn't know — say so in
+  one sentence with the single most useful next step instead of listing what it
+  does have. A person limited to their own accounts is now told that in one line
+  and given their own figures.
+- Tests: `tests/test_iter432_assistant_answers_only_what_was_asked.py` (10),
+  including capturing the brief actually handed to the model to prove a plain
+  question carries no organisation data; 75 green across iter425-432.
+- Verified live: "how do I add a new member?" → "You can do that under People →
+  Members…" with nothing attached; "what is the capital of Kenya?" → "I don't
+  have that information in our records."; "when does our vehicle insurance run
+  out?" → the date, with only that certificate attached.
