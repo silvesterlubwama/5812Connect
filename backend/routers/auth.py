@@ -175,6 +175,35 @@ async def visitor_register(data: dict) -> dict:
     return {"token": None, "user": user_out, "pin": pin, "member_id": member_id}
 
 
+async def _attach_user_to_org(user: dict, org_id: str, why: str) -> None:
+    """Move an account into an organisation without breaking sign-in.
+
+    Two rows can already hold the same address in the destination (a duplicate
+    account, or a half-finished import), and the unique (organization_id, email)
+    index then rejects the move. That used to surface as a 503 on every login
+    attempt. The session scope comes from the org we resolved, not from this
+    field, so on a clash we leave the stored key alone, point the session at the
+    right organisation and leave a warning for an administrator to merge.
+    """
+    from pymongo.errors import DuplicateKeyError
+    with org_bypass():
+        try:
+            await raw_db.users.update_one({"id": user["id"]}, {"$set": {"organization_id": org_id}})
+            logger.info("%s: attached %s to %s", why, user.get("email"), org_id)
+            return
+        except DuplicateKeyError:
+            clash = await raw_db.users.find_one(
+                {"organization_id": org_id, "email": user.get("email"), "id": {"$ne": user["id"]}},
+                {"_id": 0, "id": 1, "name": 1, "role": 1},
+            )
+            await raw_db.users.update_one({"id": user["id"]}, {"$set": {"active_organization_id": org_id}})
+    logger.warning(
+        "%s: %s already exists in %s as %s (%s) — signing in against that organisation without moving the "
+        "account. An administrator should merge or rename one of the two.",
+        why, user.get("email"), org_id, (clash or {}).get("id"), (clash or {}).get("role"),
+    )
+
+
 async def _resolve_login_org(user: dict, host_org: dict):
     """Decide which organisation this sign-in belongs to.
 
@@ -275,9 +304,7 @@ async def _resolve_login_org(user: dict, host_org: dict):
                        "server starts — please try again in a moment.",
             )
         org_id = fallback["id"]
-        with org_bypass():
-            await raw_db.users.update_one({"id": user["id"]}, {"$set": {"organization_id": org_id}})
-        logger.info("Attached pre-organisation account %s to %s", user.get("email"), fallback.get("name"))
+        await _attach_user_to_org(user, org_id, "Pre-organisation account")
     if host_org and host_org["id"] != org_id:
         raise HTTPException(status_code=403, detail="This account does not belong to this site")
     with org_bypass():
@@ -296,9 +323,7 @@ async def _resolve_login_org(user: dict, host_org: dict):
         if host_org and host_org["id"] != org["id"]:
             raise HTTPException(status_code=403, detail="This account does not belong to this site")
         org_id = org["id"]
-        with org_bypass():
-            await raw_db.users.update_one({"id": user["id"]}, {"$set": {"organization_id": org_id}})
-        logger.info("Re-attached %s to the default organisation", user.get("email"))
+        await _attach_user_to_org(user, org_id, "Organisation had vanished")
     if org.get("status") == "suspended":
         raise HTTPException(
             status_code=403,

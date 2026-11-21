@@ -103,7 +103,10 @@ async def health_check():
         out["status"] = "unhealthy"
     out["subsystems"]["storage"] = storage_status
     # --- LLM key configured (optional) ---
-    llm_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    # Same resolution the assistant uses: a blank compose variable is "absent",
+    # and a key in a mounted .env still counts.
+    from deps import get_llm_key
+    llm_key = get_llm_key()
     out["subsystems"]["llm"] = {
         "configured": bool(llm_key),
         "provider": "emergent",

@@ -55,6 +55,10 @@ services:
       SENDER_EMAIL: ${SENDER_EMAIL:-}
       EMERGENT_LLM_KEY: ${EMERGENT_LLM_KEY:-}
       NFC_SECRET_KEY: ${NFC_SECRET_KEY}
+      # PIN sign-in and the scheduler webhooks read these; without them PIN
+      # logins fail to verify and every cron call is rejected as unauthorised.
+      PIN_PEPPER: ${PIN_PEPPER:-}
+      WEBHOOK_CRON_SECRET: ${WEBHOOK_CRON_SECRET:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_EMAIL: ${VAPID_EMAIL:-}
       APP_VERSION: ${APP_VERSION:-appliance}

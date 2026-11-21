@@ -3555,3 +3555,31 @@ in the box's `.env`.
 `docker compose up -d backend` (NOT `restart`), then open the AI room — if
 anything is still missing the banner and the reply name it. `GET /api/org-documents/ai-status`
 gives the same answer for a curl check.
+
+### 2026-11-21 (iter431) — The deployed box: login itself was broken
+Checked the live site directly (https://5812uganda.org) rather than guessing:
+- `/api/health` → **degraded**: db and storage fine, `llm.configured: false`,
+  `email.configured: false`. The routes from iter426-428 are present (401, not
+  404), so the image IS current — the container simply has no key in its
+  environment, i.e. it was restarted rather than recreated after .env changed.
+- `POST /api/auth/login` → **503 "Sign-in could not be completed while opening
+  your organisation: E11000 duplicate key … users index: org_email_unique"**.
+  So *every* login on that box fails, which is the real "completely failing".
+  Cause: the account's organisation no longer exists, so `_resolve_login_org`
+  re-attaches it to the default org — and another `users` row already holds the
+  same address there, which the unique (organization_id, email) index rejects.
+- Fix: `_attach_user_to_org()` (routers/auth.py) catches the clash, leaves the
+  stored key alone, points the session at the resolved organisation via
+  `active_organization_id` (no unique index) and logs which duplicate row an
+  administrator should merge. A clean attach still moves the account, and the
+  index still rejects genuine duplicate inserts.
+- `server.py` health now resolves the AI key through `get_llm_key()`, so a key in
+  a mounted .env counts as configured.
+- `appliance/docker-compose.yml` was never passing **PIN_PEPPER** or
+  **WEBHOOK_CRON_SECRET** into the backend — PIN sign-ins couldn't verify and
+  every scheduled webhook was rejected. Both now forwarded.
+- Their .env also lists `SECRET_KEY` twice; the last one wins, so sessions break
+  if the two values differ. Told them to delete one.
+- Tests: `tests/test_iter431_login_duplicate_org_email.py` (3) — clash survived,
+  clean attach still works, index still enforced. 67 green across iter425-431,
+  plus the PIN and phone-login suites (22) re-run against the preview API.
