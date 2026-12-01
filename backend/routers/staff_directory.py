@@ -2,6 +2,7 @@
 
 Managers print it for the noticeboard, an audit visit, or a handover.
 """
+import asyncio
 import io
 import re
 from datetime import datetime, timezone
@@ -101,7 +102,7 @@ async def staff_directory_pdf(location_id: Optional[str] = None, include_inactiv
 
     from weasyprint import HTML
     try:
-        pdf = HTML(string=html).write_pdf()
+        pdf = await asyncio.to_thread(lambda: HTML(string=html).write_pdf())
     except Exception as e:
         logger.error(f"Staff list PDF failed: {e}")
         raise HTTPException(status_code=500, detail=f"Could not build the staff list PDF: {e}")

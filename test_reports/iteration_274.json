@@ -1,0 +1,48 @@
+{
+  "summary": "UI and integration test of the 6 requested flows as admin@5812uganda.org. All 6 pass. (1) Customer case, shipment PDFs on '2026 Shipment' (sh_485669b943): manifest (all), commercial invoice (all), schematic and packing-panel QR labels each downloaded a real PDF (%PDF header; 112KB, 83KB, 80KB, 479KB) with success toasts and HTTP 200. A read-only API sweep of every manifest/invoice group variant also passed. The failure did not reproduce in preview, but labels.pdf takes about 22s and every PDF route renders synchronously on the event loop (see RCA). (2) Sold by weight: checkbox and unit (kg) persisted after reopening. (3) Till: weighed line shows the weight box plus 'kg' with no +/- stepper, and the caption reads 'UGX 12,000 per kg'. 2.4 gives UGX 28,800. Adding the same product again creates a second line with a different line_uid. (4) Cash checkout succeeded (INV-20261201-0040, total 40,800). The A4 receipt shows Qty '2.4 kg'. With price_editable on, a 1.5 kg line repriced at the till from 12,500 to 13,000 printed '1.5 kg × 13,000' and 'Mark-up 4% was 12,500' on the 80mm receipt. (5) The Price changes dialog loaded the last 7 days (11/25 to 12/01), the per-person tally ('Admin 4 changes +1,250 added') and 4 rows: Set at the till 12,500 → 13,000 (+4%), Catalogue edit 12,000 → 12,500 (+4.2%), and two Weighed rows. (6) Print staff list downloaded a PDF. Responsibilities saved on a TEST_ user, persisted after reopening, and appears in the reprinted PDF. Backend regression test_iter434 still passes 10/10. Found one real bug: integer stock truncation for weighed products.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT /api/products/{id} and GET /api/products (routers/products.py ProductCreate line 81 'stock: int', ProductUpdate line 134 'stock: Optional[int]', line 286 int(data.get('stock')))", "issue": "Weighed products lose fractional stock. Sales decrement stock by the weight (50 - 2.4 - 1 = 46.6 in the DB), but the product API returns int stock (46). The edit form then saves 46 back, so one catalogue price edit silently lost 0.6 kg. Reproduced: expected 45.1, DB ended at 44.5. Stock for sold_by_weight items should be float everywhere (models, list response, form, low-stock checks at lines 507/532).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/shipments/{id}/labels.pdf, manifest.pdf, schematic.pdf, commercial-invoice.pdf", "issue": "HTML(...).write_pdf() and the qrcode loop run synchronously inside async def, blocking the whole event loop. labels.pdf on the 169-unit shipment took 22.4s, manifest/invoice about 2.8s each. On the slower production pod, or behind a proxy/ingress timeout, this is the most likely cause of the user's 'pdf generation is failing' (the request times out or the whole API stalls). Wrap them in await asyncio.to_thread(...). labels.pdf also has no try/except around write_pdf."},
+      {"endpoint": "POST /api/sales (routers/sales.py ~170-178)", "issue": "The weighed block recomputes it['line_total'] from the catalogue price but never recomputes doc subtotal/total, so a tampered client unit_price leaves the sale total and the lines out of agreement. Recompute the totals after repricing."},
+      {"endpoint": "DELETE /api/admin/users/{id}", "issue": "Deleting a user leaves the auto-created linked member record behind (had to delete member f6020aa8 separately)."},
+      {"endpoint": "GET /api/price-changes by_person.added", "issue": "The tally mixes money impact for till rows ((new-old)*qty) with per-unit catalogue deltas (12,000 → 12,500 counted as +500 regardless of units sold), so '+1,250 added' is not a meaningful money figure. Consider excluding catalogue edits from the money tally or labelling it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ShipmentsAdminPage downloadPdf/downloadSchematic + ShipmentPackingPanel labels + AdminPage printStaffList", "issue": "Requests use responseType 'blob', so on failure e.response.data is a Blob and e.response.data.detail is always undefined. The user only ever sees the generic 'PDF generation failed' toast, never the backend's 'PDF generation failed: <reason>' detail that E1 just added. Read the Blob text (await e.response.data.text(), then JSON.parse) before showing the toast. This is why the customer report gives no details.", "selector": "[data-testid=ship-manifest-btn], [data-testid=ship-invoice-btn], [data-testid=ship-schematic-btn], [data-testid=ship-print-labels], [data-testid=print-staff-list-btn]", "priority": "MEDIUM"},
+      {"component": "UserEditDialog", "issue": "GET /api/members/{id}/nfc-tags returns 404 (logged as a console error) each time a user's edit dialog opens.", "selector": "[data-testid^=edit-user-]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "PriceChangeLogDialog", "issues": ["From/To use the browser's native date input instead of the shadcn Calendar/Popover picker."]},
+      {"screen": "Cart weighed line", "issues": ["The second weighing of the same product pre-fills 1 kg. A cashier who forgets to type the weight sells 1 kg. Consider starting empty/0, which the backend already rejects."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter434_weighed_prices_log_staff_list.py", "/app/test_reports/pytest/pytest_iter434.xml"],
+  "action_items": [
+    "HIGH: make product stock a float (ProductCreate/ProductUpdate models, create int(), list response, edit form) so weighed stock isn't truncated on every edit",
+    "Run weasyprint/qrcode PDF builds in asyncio.to_thread in shipments_pkg/pdfs.py, pallets.py labels.pdf and staff_directory.py. Add try/except to labels.pdf",
+    "Frontend: parse the Blob error body in every blob download catch so users see the real backend error text",
+    "Recompute sale subtotal/total after the server reprices weighed lines",
+    "Delete the linked member when deleting a user (or document it)",
+    "Optional: shadcn date picker in the price log, and a blank default weight for new weighed lines"
+  ],
+  "critical_code_review_comments": [
+    "products.py stock typed int conflicts with fractional weighed decrements in sales.py $inc",
+    "Sync CPU-heavy PDF rendering inside async routes blocks the event loop (22s for labels)",
+    "Blob error handling hides backend detail in all PDF download handlers",
+    "ProductsPage.jsx is 3,122 lines and ShipmentsAdminPage.jsx is very large. Both should be split",
+    "Briefing note: there is no /5812global/products route. ProductsPage is at /5812global/sales, Staff & Users is the HR page tab (hr-tab-staff), and /5812global/admin is the System Console. Unknown tenant routes sign the user out."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (10/10 iter434 pytest, all shipment PDF variants 200)", "frontend": "100% of requested flows passed. 1 data bug found (stock truncation)"},
+  "seed_data_creation": "Created and then deleted: product prod_5e2d12c2 'TEST_Weighed Tomatoes', sales INV-20261201-0040/0041 (deleted via API, stock and journal reversed), user a3eccfeb-... 'TEST_Staff Lister' plus linked member f6020aa8-..., and 4 price_changes rows for prod_5e2d12c2. Shipment sh_485669b943 was read-only. Pre-existing TEST_iter174 shipment and many old TEST_ users (they show on the printed staff list) were left untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: input[placeholder*='Email, phone'], click the 'Sign In' button, wait for **/dashboard**. Till/products: /5812global/sales (tab-pos/tab-products). Staff & Users: /5812global/hr, then hr-tab-staff. Search box placeholder 'Search users...'. Responsibilities is on the edit dialog's 'Account' tab. Weighed cart key is {pid}#{line_uid}, so use prefix selectors cart-weight-input-/cart-price-input-. Checkout via dispatch_event('click') on checkout-btn. Pick 80mm through receipt-paper-size-pre to get the roll receipt with '2.4 kg × price' and receipt-price-adjust-* rows. Shipment row: ship-row-sh_485669b943. The manifest/invoice buttons are dropdowns (ship-manifest-all / ship-invoice-all).",
+  "rca of the issue": "Customer case 'pdf generation failing in container shipments': not reproducible in preview through the real UI buttons. All 4 PDFs returned 200 with a valid %PDF and success toasts, and no console errors. Most likely causes in production: (a) synchronous weasyprint rendering in async routes. labels.pdf takes 22s for 169 units and stalls every other request meanwhile, so a slower prod pod or an ingress/proxy timeout turns it into a failed request; (b) whatever the real error is, the frontend can never show it, because the error body is a Blob and the handler reads .detail off it, so the user only sees 'PDF generation failed'. Mitigation: move rendering into asyncio.to_thread, add a try/except to labels.pdf, parse Blob errors on the client, then check production backend logs for 'Manifest PDF failed:' / 'Schematic PDF failed:' / 'Commercial invoice PDF failed:'."
+}

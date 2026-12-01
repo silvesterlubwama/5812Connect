@@ -46,6 +46,7 @@ function DraggableItemCard({ itemId, className, testId, children, title }) {
   );
 }
 import Papa from 'papaparse';
+import { blobErrorMessage } from '../utils/blobError';
 
 const PRIORITY_BADGE = {
   urgent: 'bg-rose-100 text-rose-700',
@@ -561,7 +562,7 @@ export default function ShipmentsAdminPage() {
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       URL.revokeObjectURL(url);
       toast.success(`${kind === 'invoice' ? 'Invoice' : 'Manifest'} downloaded`);
-    } catch (e) { toast.error(e.response?.data?.detail || 'PDF generation failed'); }
+    } catch (e) { toast.error(await blobErrorMessage(e, 'PDF generation failed')); }
   };
   const downloadManifest = (gid) => downloadPdf('manifest', gid);
   const downloadInvoice = (gid) => downloadPdf('invoice', gid);
@@ -577,7 +578,7 @@ export default function ShipmentsAdminPage() {
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       URL.revokeObjectURL(url);
       toast.success('Schematic downloaded');
-    } catch (e) { toast.error(e.response?.data?.detail || 'PDF generation failed'); }
+    } catch (e) { toast.error(await blobErrorMessage(e, 'PDF generation failed')); }
   };
 
   const runAiPacking = async () => {

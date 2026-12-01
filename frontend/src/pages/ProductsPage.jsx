@@ -392,7 +392,7 @@ export default function ProductsPage() {
         variant_id: variant?.id || null,
         variant_name: variant?.name || null,
         unit_price: effectivePrice,
-        qty: 1,
+        qty: weighed ? 0 : 1,   // a weighing starts empty — the till refuses 0
         units_per_pack: Number(variant?.units_per_pack || 1),
         packaging_cost: packCost,
         packaging_label: variant?.packaging_label || '',
@@ -1050,7 +1050,7 @@ export default function ProductsPage() {
   const handleSaveProduct = async (e) => {
     e.preventDefault(); setSaving(true);
     try {
-      const data = { ...productForm, price: parseFloat(productForm.price), stock: parseInt(productForm.stock) || 0, reorder_level: parseInt(productForm.reorder_level) || 5,
+      const data = { ...productForm, price: parseFloat(productForm.price), stock: parseFloat(productForm.stock) || 0, reorder_level: parseInt(productForm.reorder_level) || 5,
         is_produce: !!productForm.is_produce,
         price_editable: !!productForm.price_editable,
         sold_by_weight: !!productForm.sold_by_weight,

@@ -13,6 +13,7 @@ Endpoints:
 from fastapi import APIRouter, Depends, HTTPException
 from typing import Optional
 from datetime import datetime, timezone
+import asyncio
 import re
 from deps import db, logger, require_admin
 from ._common import (
@@ -104,7 +105,7 @@ async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, c
     from starlette.responses import StreamingResponse
     import io
     try:
-        pdf = HTML(string=html).write_pdf()
+        pdf = await asyncio.to_thread(lambda: HTML(string=html).write_pdf())
     except Exception as e:
         logger.error(f"Manifest PDF failed: {e}")
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
@@ -282,7 +283,7 @@ async def shipment_schematic_pdf(shipment_id: str, current_user: dict = Depends(
     from starlette.responses import StreamingResponse
     import io
     try:
-        pdf = HTML(string=html).write_pdf()
+        pdf = await asyncio.to_thread(lambda: HTML(string=html).write_pdf())
     except Exception as e:
         logger.error(f"Schematic PDF failed: {e}")
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
@@ -388,7 +389,7 @@ async def shipment_commercial_invoice_pdf(shipment_id: str, group: Optional[str]
     from starlette.responses import StreamingResponse
     import io
     try:
-        pdf = HTML(string=html).write_pdf()
+        pdf = await asyncio.to_thread(lambda: HTML(string=html).write_pdf())
     except Exception as e:
         logger.error(f"Commercial invoice PDF failed: {e}")
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")

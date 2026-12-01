@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Plus, Trash2, Pencil, Plane, Ship, Sparkles, PackageOpen, Loader2, ExternalLink, Ticket, CheckCircle2, Box, Upload, RefreshCw, Search } from 'lucide-react';
 import api from '../../services/api';
 import { useShipDropZone } from './packingDnd';
+import { blobErrorMessage } from '../../utils/blobError';
 
 const CONTAINER_LENGTH_CM = 1203;
 const CONTAINER_WIDTH_CM = 235;
@@ -275,7 +276,7 @@ function ContainerModePanel({ shipment, presets, onAdd, onEdit, refresh, onDropI
                     a.download = `labels-${(shipment?.name || 'shipment').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40)}.pdf`;
                     document.body.appendChild(a); a.click(); document.body.removeChild(a);
                     URL.revokeObjectURL(url); toast.success('Labels PDF downloaded');
-                  } catch (e) { toast.error(e.response?.data?.detail || 'Label generation failed'); }
+                  } catch (e) { toast.error(await blobErrorMessage(e, 'Label generation failed')); }
                 }} data-testid="ship-print-labels">
           <PackageOpen size={12} className="mr-1" /> Print QR labels
         </Button>

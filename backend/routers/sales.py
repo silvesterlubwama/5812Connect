@@ -177,6 +177,14 @@ async def create_sale(data: SaleCreate, current_user: dict = Depends(get_current
                 it["unit_price"] = float((product.get("store_prices") or {}).get(doc.get("location_id")) or 0) \
                     or float(product.get("price") or 0)
                 it["line_total"] = round(float(it["unit_price"]) * float(it["qty"]), 2)
+        # The lines were just repriced from the catalogue, so the totals have to
+        # follow them — otherwise a tampered till price leaves the receipt
+        # saying one thing and the books another.
+        recomputed = round(sum(float(i.get("line_total") or 0) for i in (doc.get("items") or [])), 2)
+        if doc.get("subtotal") is not None or abs(recomputed - float(doc.get("total") or 0)) > 0.01:
+            doc["subtotal"] = recomputed
+            doc["total"] = round(recomputed - float(doc.get("discount") or 0)
+                                 + float(doc.get("packaging_total") or 0), 2)
     # Capture store name on the sale for the receipt header.
     # Priority: store_settings.store_name (custom branded name) → location.name → blank.
     # ALSO auto-tag the sale to the default cash/bank/momo chart account for this store

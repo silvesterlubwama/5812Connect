@@ -78,7 +78,7 @@ async def _generate_variant_barcode(product_location_id: str, variant_num: int) 
 
 
 class ProductCreate(BaseModel):
-    name: str; description: Optional[str] = None; price: float = 0; currency: str = "UGX"; stock: int = 0
+    name: str; description: Optional[str] = None; price: float = 0; currency: str = "UGX"; stock: float = 0
     category: Optional[str] = None; sku: Optional[str] = None; reorder_level: int = 5; location_id: Optional[str] = None
     has_variants: bool = False; product_type: Optional[str] = None; variants: Optional[List[dict]] = None
     # Bulk discount tiers — list of {min_qty, discount_pct} sorted by min_qty asc
@@ -131,7 +131,7 @@ class ProductCreate(BaseModel):
 class ProductUpdate(BaseModel):
     name: Optional[str] = None; description: Optional[str] = None; price: Optional[float] = None
     currency: Optional[str] = None; sku: Optional[str] = None
-    stock: Optional[int] = None; category: Optional[str] = None; reorder_level: Optional[int] = None; location_id: Optional[str] = None
+    stock: Optional[float] = None; category: Optional[str] = None; reorder_level: Optional[int] = None; location_id: Optional[str] = None
     has_variants: Optional[bool] = None; product_type: Optional[str] = None
     variants: Optional[List[dict]] = None
     qty_discount_tiers: Optional[List[dict]] = None
@@ -504,7 +504,7 @@ async def reorder_alerts(current_user: dict = Depends(get_current_user)):
             continue
         # Per-variant alerts if has_variants
         if p.get("has_variants") and p.get("variants"):
-            low_variants = [v for v in p["variants"] if int(v.get("stock", 0) or 0) <= reorder]
+            low_variants = [v for v in p["variants"] if float(v.get("stock", 0) or 0) <= reorder]
             if low_variants:
                 alerts.append({
                     "product_id": p["id"],
@@ -529,7 +529,7 @@ async def reorder_alerts(current_user: dict = Depends(get_current_user)):
                             "shared": True,
                         })
                 continue
-            stock = int(p.get("stock", 0) or 0)
+            stock = float(p.get("stock", 0) or 0)
             if stock <= reorder:
                 alerts.append({
                     "product_id": p["id"],

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from typing import Optional
 from datetime import datetime, timezone
 import uuid
+import asyncio
 import re
 import json
 import os as _os
@@ -285,40 +286,51 @@ async def shipment_labels_pdf(shipment_id: str, current_user: dict = Depends(req
         import base64 as _b64
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"QR library unavailable: {e}")
-    base_url = _os.environ.get("PUBLIC_APP_URL", "").rstrip("/") or ""
-    label_rows = ""
-    for u in units:
-        qr_url = f"{base_url}/public/packing-unit/{shipment_id}/{u['id']}" if base_url else f"pku:{shipment_id}:{u['id']}"
-        img = qrcode.make(qr_url)
-        buf = _io.BytesIO(); img.save(buf, format="PNG"); buf.seek(0)
-        b64 = _b64.b64encode(buf.read()).decode()
-        label_rows += (
-            f"<div class='label'>"
-            f"  <img src='data:image/png;base64,{b64}' />"
-            f"  <div class='meta'>"
-            f"    <div class='type'>{u['type'].upper()}</div>"
-            f"    <div class='name'>{u.get('name','')[:40]}</div>"
-            f"    <div class='dims'>{u.get('L_cm')}×{u.get('W_cm')}×{u.get('H_cm')}cm · {u.get('weight_capacity_kg')}kg</div>"
-            f"    <div class='sid'>{u['id']}</div>"
-            f"  </div>"
-            f"</div>"
-        )
-    html = f"""<html><head><style>
-@page {{ size: A4; margin: 8mm; }}
-body {{ font-family: -apple-system, Arial, sans-serif; margin: 0; }}
-.grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 6mm; }}
-.label {{ border: 2px dashed #0f172a; padding: 6mm; display: flex; gap: 5mm; align-items: center; page-break-inside: avoid; min-height: 45mm; }}
-.label img {{ width: 35mm; height: 35mm; }}
-.meta {{ font-size: 10px; line-height: 1.3; }}
-.type {{ font-size: 14px; font-weight: 800; letter-spacing: 1px; color: #0f172a; }}
-.name {{ font-size: 12px; font-weight: 600; margin-top: 2mm; }}
-.dims {{ font-family: monospace; color: #64748b; margin-top: 1mm; }}
-.sid {{ font-family: monospace; font-size: 8px; color: #94a3b8; margin-top: 2mm; }}
-</style></head><body><div class='grid'>{label_rows}</div></body></html>"""
     from weasyprint import HTML
     from starlette.responses import StreamingResponse
     import io
-    pdf = HTML(string=html).write_pdf()
+
+    # Drawing a few hundred QR codes and laying them out takes seconds, so it
+    # runs off the event loop — rendering it inline stalled every other request
+    # and timed the download out behind the ingress.
+    def _render() -> bytes:
+        base_url = _os.environ.get("PUBLIC_APP_URL", "").rstrip("/") or ""
+        label_rows = ""
+        for u in units:
+            qr_url = f"{base_url}/public/packing-unit/{shipment_id}/{u['id']}" if base_url else f"pku:{shipment_id}:{u['id']}"
+            img = qrcode.make(qr_url)
+            buf = _io.BytesIO(); img.save(buf, format="PNG"); buf.seek(0)
+            b64 = _b64.b64encode(buf.read()).decode()
+            label_rows += (
+                f"<div class='label'>"
+                f"  <img src='data:image/png;base64,{b64}' />"
+                f"  <div class='meta'>"
+                f"    <div class='type'>{u['type'].upper()}</div>"
+                f"    <div class='name'>{u.get('name','')[:40]}</div>"
+                f"    <div class='dims'>{u.get('L_cm')}×{u.get('W_cm')}×{u.get('H_cm')}cm · {u.get('weight_capacity_kg')}kg</div>"
+                f"    <div class='sid'>{u['id']}</div>"
+                f"  </div>"
+                f"</div>"
+            )
+        html = f"""<html><head><style>
+    @page {{ size: A4; margin: 8mm; }}
+    body {{ font-family: -apple-system, Arial, sans-serif; margin: 0; }}
+    .grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 6mm; }}
+    .label {{ border: 2px dashed #0f172a; padding: 6mm; display: flex; gap: 5mm; align-items: center; page-break-inside: avoid; min-height: 45mm; }}
+    .label img {{ width: 35mm; height: 35mm; }}
+    .meta {{ font-size: 10px; line-height: 1.3; }}
+    .type {{ font-size: 14px; font-weight: 800; letter-spacing: 1px; color: #0f172a; }}
+    .name {{ font-size: 12px; font-weight: 600; margin-top: 2mm; }}
+    .dims {{ font-family: monospace; color: #64748b; margin-top: 1mm; }}
+    .sid {{ font-family: monospace; font-size: 8px; color: #94a3b8; margin-top: 2mm; }}
+    </style></head><body><div class='grid'>{label_rows}</div></body></html>"""
+        return HTML(string=html).write_pdf()
+
+    try:
+        pdf = await asyncio.to_thread(_render)
+    except Exception as e:
+        logger.error(f"Labels PDF failed: {e}")
+        raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
     safe = re.sub(r"[^A-Za-z0-9_-]+", "_", s.get("name") or "shipment")[:40]
     return StreamingResponse(
         io.BytesIO(pdf),

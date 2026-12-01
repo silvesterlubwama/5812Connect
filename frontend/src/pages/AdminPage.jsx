@@ -28,6 +28,7 @@ import AllowedDomainsManager from '../components/AllowedDomainsManager';
 import BrandingEditor from '../components/BrandingEditor';
 import RemoteAccessManager from '../components/RemoteAccessManager';
 import DevicePairingDialog from '../components/DevicePairingDialog';
+import { blobErrorMessage } from '../utils/blobError';
 
 const ROLES = ['Executive Director', 'Adviser', 'Director', 'Manager', 'Coordinator', 'Staff', 'HR', 'Volunteer', 'Member', 'Parent', 'Customer', 'Guest'];
 
@@ -91,7 +92,7 @@ export default function AdminPage({ mode = 'system' }) {
       setTimeout(() => URL.revokeObjectURL(url), 4000);
       toast.success('Staff list downloaded');
     } catch (e) {
-      toast.error(e?.response?.data?.detail || 'Could not build the staff list');
+      toast.error(await blobErrorMessage(e, 'Could not build the staff list'));
     }
   };
 

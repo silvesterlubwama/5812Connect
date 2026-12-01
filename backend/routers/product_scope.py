@@ -83,16 +83,16 @@ def locations_from_campus_filter(campus: dict) -> list:
     return list(dict.fromkeys(found))
 
 
-def stock_at(product: dict, store_id: str = "") -> int:
+def stock_at(product: dict, store_id: str = "") -> float:
     """On-hand at one store. A shared product keeps its counts in `store_stock`;
     everything else keeps using the single `stock` field."""
     if not is_shared(product):
-        return int(product.get("stock") or 0)
+        return round(float(product.get("stock") or 0), 3)
     per_store = product.get("store_stock") or {}
     if store_id:
-        return int(per_store.get(store_id) or 0)
+        return round(float(per_store.get(store_id) or 0), 3)
     # No store in context (reports, totals): the whole chain's on-hand.
-    return sum(int(v or 0) for v in per_store.values())
+    return round(sum(float(v or 0) for v in per_store.values()), 3)
 
 
 def price_at(product: dict, store_id: str = "") -> float:

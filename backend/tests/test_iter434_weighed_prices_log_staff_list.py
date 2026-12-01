@@ -214,3 +214,33 @@ def test_the_partner_coming_back_clears_the_alarm(shop):
     with org_bypass():
         after = _run(raw_db.backup_pairs.find_one({"id": pair["id"]}, {"_id": 0}))
     assert after["missed_checks"] == 0 and not after["last_check_error"]
+
+
+# ---- fractional stock and honest totals ---------------------------------
+
+def test_weighed_stock_keeps_its_fractions_through_an_edit(shop):
+    _run(sales_router.create_sale(_sale([
+        {"product_id": MEAT, "name": "ZT Goat meat", "qty": 2.4, "unit_price": 12000,
+         "weighed": True, "unit_of_measure": "kg", "line_total": 28800},
+    ], 28800), CASHIER))
+    after_sale = _run(products_router.list_products(location_id=CAMPUS, current_user=MANAGER))
+    meat = next(p for p in after_sale if p["id"] == MEAT)
+    assert meat["stock"] == 497.6, "the half kilos must survive the API"
+    # A catalogue edit used to write the rounded number back and lose them.
+    _run(products_router.update_product(MEAT, products_router.ProductUpdate(price=12500), MANAGER))
+    _run(sales_router.create_sale(_sale([
+        {"product_id": MEAT, "name": "ZT Goat meat", "qty": 1.1, "unit_price": 12500,
+         "weighed": True, "unit_of_measure": "kg", "line_total": 13750},
+    ], 13750), CASHIER))
+    with org_bypass():
+        doc = _run(raw_db.products.find_one({"id": MEAT}, {"_id": 0, "stock": 1}))
+    assert round(float(doc["stock"]), 2) == 496.5
+
+
+def test_a_faked_weighed_price_cannot_leave_the_total_lying(shop):
+    sale = _run(sales_router.create_sale(_sale([
+        {"product_id": MEAT, "name": "ZT Goat meat", "qty": 2, "unit_price": 1,
+         "weighed": True, "unit_of_measure": "kg", "line_total": 2},
+    ], 2), CASHIER))
+    assert sale["items"][0]["unit_price"] == 12000
+    assert sale["total"] == 24000, "the receipt total has to follow the catalogue price"

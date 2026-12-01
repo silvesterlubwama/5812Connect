@@ -67,8 +67,14 @@ async def list_price_changes(start: Optional[str] = None, end: Optional[str] = N
     by_person: dict = {}
     for r in rows:
         who = r.get("changed_by_name") or "Unknown"
-        p = by_person.setdefault(who, {"person": who, "changes": 0, "given_away": 0.0, "added": 0.0})
+        p = by_person.setdefault(who, {"person": who, "changes": 0, "catalogue_edits": 0, "given_away": 0.0, "added": 0.0})
         p["changes"] += 1
+        # Money only counts where money actually crossed the counter. A catalogue
+        # edit changes a shelf price, not a takings figure, so it is counted but
+        # never added to the shillings.
+        if r.get("kind") == "catalogue":
+            p["catalogue_edits"] += 1
+            continue
         moved = (float(r.get("new_price") or 0) - float(r.get("old_price") or 0)) * float(r.get("qty") or 1)
         if moved < 0:
             p["given_away"] += -moved
