@@ -1,0 +1,41 @@
+{
+  "summary": "Fix retest for iteration_274. All 6 requested items PASS over the public URL, tested both through the API and the UI. (1) Fractional stock: stock went 50, then 47.6 after selling 2.4, stayed 47.6 in the list badge, the edit form and after a price edit and save (12000 to 12500), then 46.5 after selling 1.1 (API and UI). (2) A weighed line starts at 0 (the cart-weight-input value is '0'). With cash, the Complete button in the change calculator stays disabled at 0. With Card, the backend refuses with the toast 'Put the weight in for <name>' and stock does not change. A 0-weight API sale returns 400. (3) All 5 PDFs download as real %PDF files: manifest, invoice, schematic, labels and the staff list. An empty shipment's labels.pdf returns 400 'No packing units to label' from the API. The UI blocks that case before calling the API, with the warning 'Add packing units first'. A 500 forced through Playwright route on schematic.pdf showed the backend's exact text in the toast. (4) Receipt totals: 2.4 kg × 12,000 = 28,800 and 1.1 × 12,500 = 13,750, and the price log rows match. A tampered API sale (unit_price 100, total 150, 1.5 kg) was repriced and saved with a total of 18,000. (5) The price log dialog opens and lists Weighed and Catalogue edit rows. by_person includes catalogue_edits, and catalogue rows are not counted in the money figures. (6) The staff list PDF downloads from HR > Staff & Users in 0.8s and contains RESPONSIBILITIES. Regression suites iter433 and iter434: 23 passed.",
+  "customer_case_timings": "2026 Shipment sh_485669b943, timed over the public ingress. API: manifest 3.4s, commercial-invoice 2.5s, schematic 1.4s, labels 20.1s (and 19.6s on a second run; 479KB, 169 packing units), staff 0.4s. In the UI, manifest took 17.0s on the first click (cold) and labels 20.7s. While labels.pdf was rendering, other API calls answered in 0.09-0.22s, so the event-loop blocking is fixed. No error text could be reproduced in preview. labels.pdf at about 20s is still the leading suspect for a production timeout, because production has more CPU contention and a 30s proxy limit would be exceeded.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "products.py _seed_store_stock (line ~179)", "issue": "Still uses int(product.stock) when a product first becomes shared (is_universal/store_ids). A weighed product at 47.6 that is turned into a shared product gets 47 in store_stock. This is the same truncation class as the iteration_274 HIGH bug, on a less common path. Use float."},
+      {"endpoint": "products.py update_product variants / stock-movement (lines ~238, 420, 430)", "issue": "Variant and stock-movement paths still use int(). This is fine for piece goods, but a manual stock movement on a weighed product (e.g. a write-off of 0.5 kg) would truncate. Check whether weighed products can use them."},
+      {"endpoint": "DELETE /api/sales/{id}", "issue": "Deleting or voiding a sale leaves its price_changes rows (weighed/till_price) in the price log. The manager's weekly log then shows changes for receipts that no longer exist. Consider removing them or marking them voided."},
+      {"endpoint": "GET /api/shipments/{id}/labels.pdf", "issue": "Still about 20s for 169 units (QR generation plus WeasyPrint, now off the event loop). In production this could hit an ingress timeout. Consider caching the QR PNGs or the PDF, using a smaller QR box size, or returning a background job."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Blob PDF downloads + service worker", "issue": "public/sw.js handles every /api/ GET network-first and caches each OK response. That includes multi-hundred-KB PDFs (labels 479KB), which bloat Cache Storage, and an old PDF can be served silently. When the fetch throws (connection reset or aborted during a long render), the SW returns 503 {\"error\":\"Offline\",\"offline\":true}. blobErrorMessage then shows that raw JSON, because it reads only .detail. A 504 HTML page from the ingress would show raw HTML in the toast. Suggestions: exclude *.pdf and other blob routes from the SW; in blobErrorMessage, also read .error and give a friendly message for HTML or 502/503/504 (e.g. 'The server took too long to build this PDF').", "affected_selectors": ["ship-print-labels", "ship-manifest-all", "ship-invoice-all", "ship-schematic-btn", "print-staff-list-btn"]}
+    ],
+    "design_issues": [
+      {"screen": "Price change log dialog", "issues": ["The by-person tally only shows 'N changes' and given/added money. The new catalogue_edits count is not displayed. Consider 'Admin · 8 changes (2 catalogue edits)'.", "The native date input is still used (known, not fixed on purpose; it works)."]},
+      {"screen": "HR > Staff & Users", "issues": ["The header says '62 staff members' but the printed list says '60 people'. Probably inactive or system users are excluded; consider making the two counts match or explaining the difference."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter435_weighed_fix_retest_api.py", "/app/test_reports/pytest/iter435.xml"],
+  "action_items": [
+    "Use float in _seed_store_stock (products.py ~179) so weighed stock isn't truncated when a product becomes shared",
+    "Exclude PDF/blob API routes from sw.js caching, and make blobErrorMessage handle {error:'Offline'} and HTML 50x bodies with a friendly message",
+    "Consider speeding up or caching labels.pdf (~20s for 169 units), the remaining production timeout risk",
+    "Optional: remove or void price_changes rows when a sale is deleted or voided; show catalogue_edits in the price log tally"
+  ],
+  "critical_code_review_comments": [
+    "sales.py: the stock decrement loops over data.items (raw input) while repricing uses doc['items']. qty is the same, so this is fine today, but keep them in sync.",
+    "sales.py: totals are recomputed only when weighed lines exist. Non-weighed till-price tampering still relies on the client total (out of scope here).",
+    "pallets.py labels: u['type'].upper() raises KeyError for a unit without a type. It is now caught and returned as 500 'PDF generation failed: 'type''. Use u.get('type','')."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter435_weighed_fix_retest_api.py"],
+  "success_rate": {"backend": "100% (12/12 new + 23/23 regression)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created TEST_Goat_d59218 (API) and TEST_UIGoat_27020 (UI, prod_99a9937c) with 5 sales in total. All were deleted through the API, along with their 8 price_changes rows (by product id and exact name). Shipment sh_485669b943 was only read.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: data-testid login-submit-button (get_by_role 'Sign In' matches 3 buttons). Shipments page: /5812global/shipments, then ship-row-sh_485669b943. The manifest and invoice buttons open dropdowns (ship-manifest-btn → ship-manifest-all). The service worker intercepts /api requests, so page.route only works after unregistering the SW and calling context.route before the next navigation. Cash checkout uses change-calculator, then the 'Exact' button, then accept-cash-btn. Use the payment-method-select Card option to send a 0-weight sale to the backend. Staff list: /5812global/hr → hr-tab-staff → print-staff-list-btn."
+}

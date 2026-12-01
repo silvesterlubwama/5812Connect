@@ -137,6 +137,9 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.pathname.startsWith('/api/')) {
+    // Printables are big and must always be freshly built — caching a 500KB
+    // label sheet fills the cache and can hand back last week's copy.
+    if (url.pathname.endsWith('.pdf')) return;
     event.respondWith(
       fetch(request).then((response) => {
         if (response.ok) {

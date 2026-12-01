@@ -3659,3 +3659,55 @@ one HIGH gap (on-screen receipt missing the percentage) plus three minor notes �
 fixed and green on the iteration_273 retest. Also fixed two long-standing niggles it
 spotted: an empty Stock field no longer 422s, and the toast stack no longer covers
 Complete Sale (toaster moved to top-right).
+
+## iter434 — 2026-12-01 — Weighed goods, the price log, a printable staff list, a standby that shouts
+
+**Weighed produce at the till**
+- A product can be marked "Sold by weight or measure" with its own unit (kg, g,
+  litre, bunch, piece). Its catalogue price is then per unit.
+- At the till that line shows a weight box instead of the +/- stepper, starting
+  empty so nobody sells a default kilo. Type 2.4 and the line reads
+  2.4 kg × 12,000 = 28,800. Each weighing opens its own cart line; the same item
+  weighed twice stays two lines on the receipt.
+- If the item is also price-editable the counter can still overwrite the price,
+  and the receipt shows both the weight and the percentage.
+- Stock is now a measurement, not a count: fractional kilos survive the API, the
+  edit form, and a manual write-off of 0.5 kg. Piece goods still refuse fractions.
+- `POST /api/sales` refuses a weighed line on an item not marked for it, refuses a
+  zero weight, reprices from the catalogue and recomputes the sale total from the
+  repriced lines.
+
+**Price change log (managers)**
+- `GET /api/price-changes` + "Price changes" on the Products page: the week's
+  prices set at the till, catalogue price edits and weighed entries, each with who,
+  which shop, the old → new price and the percentage, plus a per-person tally.
+  Catalogue edits are counted separately and never inflate the money figures, and
+  a voided receipt's rows stop counting against the cashier.
+
+**Printable staff list**
+- `GET /api/staff/directory.pdf` and "Print staff list" on Staff & Users: name,
+  phone, job title, department, responsibilities and status on one A4 sheet. A new
+  Responsibilities field sits on each person's profile.
+
+**Standby behaviour — it shouts, it does not switch**
+- `pair-heartbeat` every 15 minutes asks the paired deployment for `/api/health`.
+  Two misses in a row (so a blip stays quiet) emails every admin/director saying
+  which side went silent and what to do. Nothing fails over by itself; recovery is
+  still a human restoring the newest held copy and rerouting traffic.
+
+**Shipment PDFs**
+- Could not be reproduced in preview — all four (manifest, invoice, schematic,
+  labels) render. Hardened the likely production causes instead: WeasyPrint and the
+  QR loop now run off the event loop via `asyncio.to_thread` (labels.pdf on a
+  169-unit shipment took 21s and was stalling every other request), labels.pdf
+  gained error handling, the real failure reason now reaches the toast instead of a
+  generic message (blob error bodies are parsed, with a friendly line for a gateway
+  timeout), PDFs are no longer cached by the service worker, and the appliance image
+  gained the remaining WeasyPrint font/text libraries
+  (libpangoft2, harfbuzz, fribidi, fontconfig, shared-mime-info, DejaVu).
+
+**Tests** — `tests/test_iter434_weighed_prices_log_staff_list.py` 15 passed; iter433
+still 11. Testing agent: iteration_274 found one HIGH (integer stock truncation) plus
+five minor issues, all fixed; iteration_275 passed all six retests. Known unrelated
+pre-existing failure: `test_case_sponsor_iter170` (external sponsors stopped creating
+guest records back in iter299).

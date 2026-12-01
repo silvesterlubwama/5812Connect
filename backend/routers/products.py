@@ -176,7 +176,7 @@ def _seed_store_stock(product: dict) -> None:
     if not per_store:
         home = product.get("location_id") or ""
         if home:
-            per_store[home] = int(product.get("stock") or 0)
+            per_store[home] = float(product.get("stock") or 0)
     product["store_stock"] = per_store
 
 
@@ -404,9 +404,13 @@ async def record_stock_movement(product_id: str, data: dict, current_user: dict 
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
     try:
-        delta = int(data.get("delta", 0))
+        delta = float(data.get("delta", 0))
     except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="delta must be an integer")
+        raise HTTPException(status_code=400, detail="delta must be a number")
+    if not product.get("sold_by_weight") and delta != int(delta):
+        raise HTTPException(status_code=400, detail="delta must be a whole number for items counted in pieces")
+    if not product.get("sold_by_weight"):
+        delta = int(delta)
     if delta == 0:
         raise HTTPException(status_code=400, detail="delta cannot be 0")
     reason = (data.get("reason") or "adjustment").strip()
@@ -417,7 +421,7 @@ async def record_stock_movement(product_id: str, data: dict, current_user: dict 
         variant = next((v for v in (product.get("variants") or []) if v.get("id") == variant_id), None)
         if not variant:
             raise HTTPException(status_code=404, detail="Variant not found")
-        before = int(variant.get("stock", 0) or 0)
+        before = float(variant.get("stock", 0) or 0)
         after = before + delta
         if after < 0:
             raise HTTPException(status_code=400, detail=f"Insufficient variant stock ({before} on hand)")
@@ -427,7 +431,7 @@ async def record_stock_movement(product_id: str, data: dict, current_user: dict 
         )
         # Recompute parent product stock from variants
         product = await db.products.find_one({"id": product_id}, {"_id": 0})
-        new_total = sum(int(v.get("stock", 0) or 0) for v in (product.get("variants") or []))
+        new_total = round(sum(float(v.get("stock", 0) or 0) for v in (product.get("variants") or [])), 3)
         await db.products.update_one({"id": product_id}, {"$set": {"stock": new_total}})
     else:
         store_id = (data.get("location_id") or "").strip()

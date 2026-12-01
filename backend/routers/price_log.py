@@ -53,7 +53,7 @@ async def list_price_changes(start: Optional[str] = None, end: Optional[str] = N
     today = datetime.now(timezone.utc)
     start = (start or (today - timedelta(days=7)).strftime("%Y-%m-%d"))[:10]
     end = (end or today.strftime("%Y-%m-%d"))[:10]
-    query: dict = {"created_at": {"$gte": f"{start}T00:00:00", "$lte": f"{end}T23:59:59.999999"}}
+    query: dict = {"voided": {"$ne": True}, "created_at": {"$gte": f"{start}T00:00:00", "$lte": f"{end}T23:59:59.999999"}}
     campus = await get_campus_filter(current_user)
     if location_id:
         query["location_id"] = location_id

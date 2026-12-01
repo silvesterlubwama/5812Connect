@@ -9,9 +9,16 @@ export async function blobErrorMessage(e, fallback = 'Download failed') {
     try {
       const text = await data.text();
       try {
-        return JSON.parse(text).detail || text.slice(0, 300) || fallback;
+        const body = JSON.parse(text);
+        if (body.offline) return 'No connection to the server — try again once you are back online';
+        return body.detail || body.error || fallback;
       } catch {
-        return text.slice(0, 300) || fallback;
+        // An ingress timeout or gateway error answers with HTML, not JSON.
+        const status = e?.response?.status;
+        if ([502, 503, 504].includes(status) || /<html/i.test(text)) {
+          return 'The server took too long to build that file — try again, or with fewer items';
+        }
+        return text.slice(0, 200) || fallback;
       }
     } catch {
       return fallback;

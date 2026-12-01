@@ -244,3 +244,25 @@ def test_a_faked_weighed_price_cannot_leave_the_total_lying(shop):
     ], 2), CASHIER))
     assert sale["items"][0]["unit_price"] == 12000
     assert sale["total"] == 24000, "the receipt total has to follow the catalogue price"
+
+
+def test_voiding_a_sale_takes_its_price_changes_out_of_the_log(shop):
+    sale = _run(sales_router.create_sale(_sale([
+        {"product_id": MEAT, "name": "ZT Goat meat", "qty": 2, "unit_price": 9000,
+         "weighed": True, "unit_of_measure": "kg", "price_edited": True, "line_total": 18000},
+    ], 18000), CASHIER))
+    before = _run(price_log.list_price_changes(location_id=CAMPUS, current_user=MANAGER))
+    assert before["count"] == 1
+    _run(sales_router.undo_sale(sale["id"], CASHIER))
+    after = _run(price_log.list_price_changes(location_id=CAMPUS, current_user=MANAGER))
+    assert after["count"] == 0, "a voided receipt must not keep counting against the cashier"
+
+
+def test_a_weighed_write_off_can_be_half_a_kilo(shop):
+    out = _run(products_router.record_stock_movement(
+        MEAT, {"delta": -0.5, "reason": "loss", "notes": "trimmings", "location_id": CAMPUS}, MANAGER))
+    assert out["after"] == 499.5
+    with pytest.raises(Exception) as err:
+        _run(products_router.record_stock_movement(
+            SODA, {"delta": -0.5, "reason": "loss", "location_id": CAMPUS}, MANAGER))
+    assert "whole number" in str(err.value)

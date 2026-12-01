@@ -784,6 +784,7 @@ async def undo_sale(sale_id: str, current_user: dict = Depends(get_current_user)
         "voided_by": current_user["id"],
         "voided_by_name": current_user.get("name", ""),
     }})
+    await db.price_changes.update_many({"sale_id": sale_id}, {"$set": {"voided": True}})
     await _audit(current_user["id"], "void", "sale", sale_id, {"reason": "undo"})
     return {"message": "Sale voided and stock restored", "sale_id": sale_id}
 

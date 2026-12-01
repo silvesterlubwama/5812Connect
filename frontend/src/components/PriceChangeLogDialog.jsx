@@ -72,7 +72,10 @@ export function PriceChangeLogDialog({ open, onOpenChange, locationId }) {
                   <div key={p.person} className="flex items-center justify-between px-3 py-2 text-xs">
                     <span className="font-medium">{p.person}</span>
                     <span className="flex items-center gap-3">
-                      <span className="text-muted-foreground">{p.changes} change{p.changes === 1 ? '' : 's'}</span>
+                      <span className="text-muted-foreground">
+                        {p.changes} change{p.changes === 1 ? '' : 's'}
+                        {p.catalogue_edits > 0 && ` (${p.catalogue_edits} catalogue)`}
+                      </span>
                       {p.given_away > 0 && <span className="text-emerald-700">−{money(p.given_away)} given</span>}
                       {p.added > 0 && <span className="text-amber-700">+{money(p.added)} added</span>}
                     </span>

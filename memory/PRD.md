@@ -2758,3 +2758,14 @@ and reroute traffic. Automatic failover is NOT built — standby behaviour is st
 undecided by the user.
 
 See CHANGELOG.md (iter433) for detail and ROADMAP.md for what is still open.
+
+
+## iter434 additions (2026-12-01)
+
+**Weighed goods** — a product marked "sold by weight" is priced per unit and the
+cashier types the weight at the till; stock is kept as a measurement so fractions
+survive. **Price change log** — managers read back the week's till prices, weighed
+entries and catalogue edits by person and shop. **Staff list** — a printable A4
+sheet of names, titles and responsibilities. **Standby** — the paired deployment is
+pinged every 15 minutes and the admins are emailed after two misses; there is still
+no automatic failover by the user's choice ("nothing on its own, but shout").
