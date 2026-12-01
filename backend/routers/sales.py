@@ -117,6 +117,29 @@ async def create_sale(data: SaleCreate, current_user: dict = Depends(get_current
                         it["is_exit_restricted"] = True
     except Exception as _e:
         pass
+
+    # A price typed in at the till is only allowed on items marked for it, and
+    # is recorded against the list price so the receipt and the books show the
+    # percentage the cashier gave away (or added).
+    repriced = [it for it in (doc.get("items") or []) if it.get("price_edited")]
+    if repriced:
+        allowed = set()
+        async for p in db.products.find(
+            {"id": {"$in": [it.get("product_id") for it in repriced]}, "price_editable": True},
+            {"_id": 0, "id": 1},
+        ):
+            allowed.add(p["id"])
+        for it in repriced:
+            if it.get("product_id") not in allowed:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"The price of {it.get('name') or 'that item'} can't be changed at the till — "
+                           "tick 'The cashier can set this price at the till' on the product first",
+                )
+            listed = float(it.get("list_price") or 0)
+            unit = float(it.get("unit_price") or it.get("price") or 0)
+            it["price_adjust_pct"] = round(((unit - listed) / listed) * 1000) / 10 if listed > 0 else 0
+            it["price_set_by"] = current_user.get("name", "")
     # Capture store name on the sale for the receipt header.
     # Priority: store_settings.store_name (custom branded name) → location.name → blank.
     # ALSO auto-tag the sale to the default cash/bank/momo chart account for this store

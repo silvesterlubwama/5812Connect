@@ -108,7 +108,13 @@ export function buildReceiptBytes(sale, opts = {}) {
     const qty = it.qty ?? it.quantity ?? 1;
     const line = it.line_total ?? (Number(it.price || 0) * qty);
     push(`${name.slice(0, columns)}\n`);
-    push(row(`  ${qty} x ${Number(it.price || 0).toLocaleString()}`, Number(line).toLocaleString(), columns));
+    const unit = Number(it.unit_price ?? it.price ?? 0);
+    push(row(`  ${qty} x ${unit.toLocaleString()}`, Number(line).toLocaleString(), columns));
+    // A price set at the till prints as what it did to the list price, so the
+    // customer and whoever checks the till can both see it.
+    const pct = Number(it.price_adjust_pct || 0);
+    if (pct) push(row(`   ${pct < 0 ? 'Discount' : 'Mark-up'} ${Math.abs(pct)}%`,
+                      `was ${Number(it.list_price || 0).toLocaleString()}`, columns));
   });
 
   push('-'.repeat(columns) + '\n');

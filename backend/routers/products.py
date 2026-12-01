@@ -120,6 +120,8 @@ class ProductCreate(BaseModel):
     # iter424 — a produce item lives through stages kept as variants (chicks →
     # broilers) and its stock comes in as dated batches.
     is_produce: bool = False
+    # Weighed or haggled-over goods: the cashier sets the price at the till.
+    price_editable: bool = False
     prep_station: Optional[str] = None
 
 class ProductUpdate(BaseModel):
@@ -145,6 +147,7 @@ class ProductUpdate(BaseModel):
     is_kitchen_item: Optional[bool] = None
     prep_station: Optional[str] = None
     is_produce: Optional[bool] = None
+    price_editable: Optional[bool] = None
 
 # ========== PRODUCTS ==========
 

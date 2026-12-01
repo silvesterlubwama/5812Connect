@@ -17,7 +17,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import FileResponse
 
-from deps import db, require_staff, require_manager, get_role_level, logger, _audit, get_llm_key
+from deps import db, require_staff, require_manager, get_role_level, logger, _audit, get_llm_key, AI_PROVIDER, AI_MODEL
 from upload_helper import _disk_fallback, UPLOAD_ROOT
 
 router = APIRouter(prefix="/api/org-documents", tags=["org-documents"])
@@ -97,7 +97,7 @@ async def _read_with_model(path: str, mime: str, extracted: str) -> dict:
                 '"summary": 2-3 plain sentences a staff member would find useful, '
                 '"tags": up to 6 lowercase keywords}. Use "" when the document does not say.'
             ),
-        ).with_model("gemini", "gemini-2.5-flash")
+        ).with_model(AI_PROVIDER, AI_MODEL)
         msg = UserMessage(
             text="File this document." + (f"\n\nText already read from it:\n{extracted[:6000]}" if extracted else ""),
             file_contents=[FileContentWithMimeType(file_path=path, mime_type=mime)],

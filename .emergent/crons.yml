@@ -30,3 +30,11 @@ crons:
     endpoint: "{{BASE_URL}}/api/cron/document-expiry"
     method: POST
     enabled: true
+  - name: backup-pair-push
+    description: "Sends every paired deployment a full nightly copy of this one"
+    cron: "30 2 * * *"
+    timezone: "Africa/Kampala"
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    endpoint: "{{BASE_URL}}/api/cron/backup-pair-push"
+    method: POST
+    enabled: true

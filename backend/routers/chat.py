@@ -1,6 +1,6 @@
 """Chat, AI Assistant, Offline Sync routes"""
 from fastapi import APIRouter, Depends, HTTPException
-from deps import db, get_current_user, logger, is_system_admin, get_campus_filter, get_llm_key
+from deps import db, get_current_user, logger, is_system_admin, get_campus_filter, get_llm_key, AI_PROVIDER, AI_MODEL, AI_MODEL_FALLBACK
 from datetime import datetime, timezone
 from typing import Optional
 import uuid, os
@@ -339,7 +339,7 @@ HOW TO ANSWER
         # Keep the brief bounded — an oversized system message is one of the
         # ways this comes back empty.
         chat = LlmChat(api_key=api_key, session_id=session_id,
-                       system_message=system_msg[:20000]).with_model("gemini", "gemini-2.5-flash")
+                       system_message=system_msg[:20000]).with_model(AI_PROVIDER, AI_MODEL)
         user_msg = UserMessage(
             text=message,
             file_contents=[FileContentWithMimeType(file_path=p, mime_type=m) for p, m in files] or None,
@@ -352,7 +352,7 @@ HOW TO ANSWER
             # no files rather than showing the person an empty bubble.
             logger.warning(f"AI returned nothing for {current_user['id']}; retrying on a fresh session")
             retry = LlmChat(api_key=api_key, session_id=f"{session_id}_r{uuid.uuid4().hex[:6]}",
-                            system_message=system_msg[:12000]).with_model("gemini", "gemini-2.5-flash")
+                            system_message=system_msg[:12000]).with_model(AI_PROVIDER, AI_MODEL_FALLBACK)
             response = (await retry.send_message(UserMessage(text=message)) or "").strip()
 
         if not response:

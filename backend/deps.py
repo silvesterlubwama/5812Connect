@@ -912,3 +912,12 @@ def get_llm_key() -> str:
         except OSError:
             continue
     return ""
+
+
+# The assistant's model, in one place. Gemini is the only provider that accepts
+# file attachments, which the document answers depend on. FALLBACK is used when
+# the newest model is unavailable on the key, so a model change can never leave
+# the organisation without an assistant.
+AI_PROVIDER = "gemini"
+AI_MODEL = os.environ.get("AI_MODEL", "gemini-3.8-flash")
+AI_MODEL_FALLBACK = os.environ.get("AI_MODEL_FALLBACK", "gemini-3-flash-preview")

@@ -21,6 +21,7 @@ import { UserEditDialog } from '../components/admin/UserEditDialog';
 import { DuplicatePeoplePanel } from '../components/admin/DuplicatePeoplePanel';
 import KioskLinksManager from '../components/KioskLinksManager';
 import BackupRestoreManager from '../components/BackupRestoreManager';
+import BackupPairsPanel from '../components/BackupPairsPanel';
 import { DepartmentsManager } from '../components/admin/DepartmentsManager';
 import IntegrationsManager from '../components/IntegrationsManager';
 import AllowedDomainsManager from '../components/AllowedDomainsManager';
@@ -498,6 +499,7 @@ export default function AdminPage({ mode = 'system' }) {
           {/* Data & Backup: snapshot/restore, orphan case repair, finance danger zone. */}
           <TabsContent value="data" className="mt-4 space-y-4">
             <BackupRestoreManager />
+            <BackupPairsPanel />
             <OrphanCaseRepairCard />
             {(currentUser?.role === 'admin' || currentUser?.role === 'system_admin') && (
               <>

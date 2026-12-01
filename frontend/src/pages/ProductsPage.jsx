@@ -65,7 +65,7 @@ const stockLabel = (stock, reorder) => {
   return `${stock} in stock`;
 };
 
-const emptyProduct = { name: '', price: '', currency: 'UGX', stock: '', category: '', sku: '', reorder_level: '5', location_id: '', is_exit_restricted: false, sell_online: false, images: [], is_universal: false, store_ids: [], store_stock: {}, store_prices: {}, grows_into_product_id: '', grow_after_days: '', is_kitchen_item: false, prep_station: '', is_produce: false };
+const emptyProduct = { name: '', price: '', currency: 'UGX', stock: '', category: '', sku: '', reorder_level: '5', location_id: '', is_exit_restricted: false, sell_online: false, images: [], is_universal: false, store_ids: [], store_stock: {}, store_prices: {}, grows_into_product_id: '', grow_after_days: '', is_kitchen_item: false, prep_station: '', is_produce: false, price_editable: false };
 
 // A shared product is one catalogue entry several stores sell. Name, SKU and
 // the base price travel with it; stock is counted per store, and a store may
@@ -367,16 +367,20 @@ export default function ProductsPage() {
     }
     const effectiveStock = variant ? (variant.stock || 0) : storeStock(product, saleLocationId);
     if (effectiveStock <= 0) { toast.error(`${product.name}${variant ? ` (${variant.name})` : ''} is out of stock`); return; }
-    const key = variant ? `${product.id}:${variant.id}` : product.id;
+    const base = variant ? `${product.id}:${variant.id}` : product.id;
+    const editable = product.price_editable === true;
+    const key = editable ? `${base}@${Number(effectivePrice || 0)}` : base;
     setCart(prev => {
-      const existing = prev.find(i => (i.variant_id ? `${i.product_id}:${i.variant_id}` : i.product_id) === key);
+      const existing = prev.find(i => _cartKey(i) === key);
       if (existing) {
         if (existing.qty >= effectiveStock) { toast.error('Not enough stock'); return prev; }
-        return prev.map(i => (i.variant_id ? `${i.product_id}:${i.variant_id}` : i.product_id) === key ? { ...i, qty: i.qty + 1 } : i);
+        return prev.map(i => _cartKey(i) === key ? { ...i, qty: i.qty + 1 } : i);
       }
       const packCost = Number(variant?.packaging_cost || 0);
       return [...prev, {
         product_id: product.id,
+        price_editable: editable,
+        list_price: Number(effectivePrice || 0),
         name: product.name + (variant ? ` — ${variant.name}` : ''),
         variant_id: variant?.id || null,
         variant_name: variant?.name || null,
@@ -467,7 +471,31 @@ export default function ProductsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, products]);
 
-  const _cartKey = (i) => i.variant_id ? `${i.product_id}:${i.variant_id}` : i.product_id;
+  // A till-priced item can sit on the receipt several times at different
+  // prices, so its price is part of what makes the line unique.
+  const _cartKey = (i) => {
+    const base = i.variant_id ? `${i.product_id}:${i.variant_id}` : i.product_id;
+    return i.price_editable ? `${base}@${Number(i.unit_price || 0)}` : base;
+  };
+
+  const setTillPrice = (item, raw) => {
+    const price = Math.max(0, Number(raw) || 0);
+    const key = _cartKey(item);
+    if (price === Number(item.unit_price)) return;
+    setCart(prev => {
+      const line = prev.find(i => _cartKey(i) === key);
+      if (!line) return prev;
+      const repriced = { ...line, unit_price: price };
+      // If another line already sells it at this price, fold into that one.
+      const twin = prev.find(i => _cartKey(i) !== key && _cartKey(i) === _cartKey(repriced));
+      if (twin) {
+        return prev
+          .filter(i => _cartKey(i) !== key)
+          .map(i => _cartKey(i) === _cartKey(twin) ? { ...i, qty: i.qty + line.qty } : i);
+      }
+      return prev.map(i => _cartKey(i) === key ? repriced : i);
+    });
+  };
 
   const updateQty = (item, delta) => {
     const key = _cartKey(item);
@@ -907,6 +935,10 @@ export default function ProductsPage() {
           discount_pct: calc.discount_pct,
           discount_amount: calc.discount_amount,
           line_total: calc.line_total,
+          price_edited: item.price_editable === true && Number(item.unit_price) !== Number(item.list_price),
+          price_adjust_pct: (item.price_editable && Number(item.list_price) > 0)
+            ? Math.round(((item.unit_price - item.list_price) / item.list_price) * 1000) / 10
+            : 0,
         };
       });
       const payload = {
@@ -1003,7 +1035,7 @@ export default function ProductsPage() {
   const openAddProduct = () => { setEditingProduct(null); setProductForm({ ...emptyProduct, location_id: locationFilter !== 'all' ? locationFilter : '' }); setShowProductModal(true); };
   const openEditProduct = (p) => {
     setEditingProduct(p);
-    setProductForm({ name: p.name, price: String(p.price || 0), currency: p.currency || 'UGX', stock: String(p.stock || 0), category: p.category || '', sku: p.sku || '', reorder_level: String(p.reorder_level || 5), location_id: p.location_id || '', has_variants: p.has_variants || false, product_type: p.product_type || '', variants: p.variants || [], qty_discount_tiers: p.qty_discount_tiers || [], max_discount_pct: p.max_discount_pct ?? 20, is_exit_restricted: !!p.is_exit_restricted, sell_online: !!p.sell_online, images: p.images || [], is_universal: !!p.is_universal, store_ids: p.store_ids || [], store_stock: p.store_stock || {}, store_prices: p.store_prices || {}, grows_into_product_id: p.grows_into_product_id || '', grow_after_days: p.grow_after_days ? String(p.grow_after_days) : '', is_kitchen_item: !!p.is_kitchen_item, prep_station: p.prep_station || '', is_produce: !!p.is_produce });
+    setProductForm({ name: p.name, price: String(p.price || 0), currency: p.currency || 'UGX', stock: String(p.stock || 0), category: p.category || '', sku: p.sku || '', reorder_level: String(p.reorder_level || 5), location_id: p.location_id || '', has_variants: p.has_variants || false, product_type: p.product_type || '', variants: p.variants || [], qty_discount_tiers: p.qty_discount_tiers || [], max_discount_pct: p.max_discount_pct ?? 20, is_exit_restricted: !!p.is_exit_restricted, sell_online: !!p.sell_online, images: p.images || [], is_universal: !!p.is_universal, store_ids: p.store_ids || [], store_stock: p.store_stock || {}, store_prices: p.store_prices || {}, grows_into_product_id: p.grows_into_product_id || '', grow_after_days: p.grow_after_days ? String(p.grow_after_days) : '', is_kitchen_item: !!p.is_kitchen_item, prep_station: p.prep_station || '', is_produce: !!p.is_produce, price_editable: !!p.price_editable });
     setShowProductModal(true);
   };
 
@@ -1012,6 +1044,7 @@ export default function ProductsPage() {
     try {
       const data = { ...productForm, price: parseFloat(productForm.price), stock: parseInt(productForm.stock), reorder_level: parseInt(productForm.reorder_level) || 5,
         is_produce: !!productForm.is_produce,
+        price_editable: !!productForm.price_editable,
         grows_into_product_id: productForm.is_produce ? null : (productForm.grows_into_product_id || null),
         grow_after_days: productForm.grow_after_days ? parseInt(productForm.grow_after_days) : null,
         is_kitchen_item: !!productForm.is_kitchen_item,
@@ -1404,9 +1437,31 @@ export default function ProductsPage() {
                         />
                         <button className="h-5 w-5 rounded bg-secondary flex items-center justify-center hover:bg-border" onClick={() => updateQty(item, 1)} aria-label="Increase quantity"><Plus size={10} /></button>
                       </div>
+                      {item.price_editable && (
+                        <div className="flex items-center gap-1">
+                          <span className="text-[9px] text-muted-foreground">@</span>
+                          <input
+                            type="number" min="0" step="any" defaultValue={item.unit_price}
+                            onBlur={(e) => setTillPrice(item, e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }}
+                            className="h-5 w-16 text-xs text-right bg-background border border-border rounded outline-none focus:ring-1 focus:ring-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                            data-testid={`cart-price-input-${_cartKey(item)}`}
+                            aria-label="Price at the till"
+                          />
+                        </div>
+                      )}
                       <span className="text-xs font-bold text-primary min-w-[60px] text-right">{fmt(lineCalc.line_total, activeCurrency)}</span>
                       <button className="text-muted-foreground hover:text-destructive" onClick={() => removeFromCart(item)}><X size={12} /></button>
                     </div>
+                    {item.price_editable && Number(item.list_price) > 0 && Number(item.unit_price) !== Number(item.list_price) && (
+                      <p className={`text-[10px] pl-1 ${Number(item.unit_price) < Number(item.list_price) ? 'text-emerald-600' : 'text-amber-600'}`}
+                         data-testid={`cart-price-change-${_cartKey(item)}`}>
+                        {Number(item.unit_price) < Number(item.list_price) ? '−' : '+'}
+                        {Math.abs(Math.round(((item.unit_price - item.list_price) / item.list_price) * 1000) / 10)}%
+                        {Number(item.unit_price) < Number(item.list_price) ? ' off ' : ' on '}
+                        the {fmt(item.list_price, activeCurrency)} list price
+                      </p>
+                    )}
                     {item.packaging_cost > 0 && (
                       <label className="flex items-center gap-1.5 text-[10px] cursor-pointer pl-1" data-testid={`packaging-toggle-${_cartKey(item)}`}>
                         <input type="checkbox" className="accent-primary" checked={item.include_packaging !== false} onChange={() => togglePackaging(item)} />
@@ -1925,6 +1980,19 @@ export default function ProductsPage() {
                     has_variants: e.target.checked ? true : productForm.has_variants })} />
                 This is produce or livestock that grows through stages
               </label>
+              <label className="flex items-center gap-2 text-xs cursor-pointer">
+                <input type="checkbox" className="accent-primary" data-testid="price-editable-checkbox"
+                  checked={!!productForm.price_editable}
+                  onChange={e => setProductForm({ ...productForm, price_editable: e.target.checked })} />
+                The cashier can set this price at the till
+              </label>
+              {productForm.price_editable && (
+                <p className="text-[11px] text-muted-foreground" data-testid="price-editable-help">
+                  For things weighed or haggled over — meat, matooke, milk. The till price can go up or
+                  down, the same item can appear on one receipt at two prices, and each line prints the
+                  percentage off (or on) the {fmt(Number(productForm.price) || 0, productForm.currency)} list price.
+                </p>
+              )}
               {productForm.is_produce ? (
                 <p className="text-[11px] text-muted-foreground" data-testid="produce-help">
                   Add each stage as a variant below — Day-old chicks, 4 Week Broilers — in order, each

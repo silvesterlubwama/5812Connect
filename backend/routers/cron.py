@@ -200,3 +200,23 @@ async def cron_document_expiry(
     from routers.org_documents import warn_about_expiring_documents
     background.add_task(run_for_every_org, warn_about_expiring_documents)
     return {"accepted": True}
+
+
+@router.post("/backup-pair-push")
+async def cron_backup_pair_push(
+    request: Request, background: BackgroundTasks,
+    authorization: str = Header(None), x_webhook_id: str = Header(None),
+):
+    """Nightly: send each paired deployment a full copy of this one."""
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    _authorize(authorization)
+    try:
+        envelope = await request.json()
+    except Exception:
+        envelope = {}
+    run_id = x_webhook_id or envelope.get("run_id") or ""
+    if await _seen_before(run_id, "backup-pair-push"):
+        return {"accepted": True, "duplicate": True}
+    from routers.backup_pairs import push_all_pairs
+    background.add_task(push_all_pairs)
+    return {"accepted": True}

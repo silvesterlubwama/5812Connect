@@ -13,7 +13,7 @@ import re
 from datetime import date, timedelta
 from typing import Optional
 
-from deps import db, get_role_level, has_module_access, is_system_admin, logger, find_linked_member, get_llm_key
+from deps import db, get_role_level, has_module_access, is_system_admin, logger, find_linked_member, get_llm_key, AI_PROVIDER, AI_MODEL
 
 from routers.org_documents import visible_filter, _local_path, DOC_TYPES
 
@@ -399,7 +399,7 @@ async def try_document_edit(current_user: dict, text: str) -> Optional[dict]:
                     '"doc_type": one of ' + str(sorted(DOC_TYPES)) + ' or ""}. '
                     "Use \"\" or 0 for anything the instruction does not change."
                 ),
-            ).with_model("gemini", "gemini-2.5-flash")
+            ).with_model(AI_PROVIDER, AI_MODEL)
             listing = "; ".join(d["title"] for d in docs)
             raw = await chat.send_message(UserMessage(text=f"Documents on file: {listing}\n\nInstruction: {text}"))
             m = re.search(r"\{.*\}", raw or "", re.S)
