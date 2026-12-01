@@ -1,0 +1,42 @@
+{
+  "summary": "Frontend-only UI test of till price editing (/5812global/sales) and Paired deployments panel (System Console > Data & Backup). 6/6 requested flows work. One HIGH gap: the on-screen / browser-printed receipt (components/Receipt.jsx) does NOT show the per-line 'Discount X%' / 'Mark-up X%' for till-edited prices; only the ESC/POS thermal path (tillPrinter.js) prints it.",
+  "tested_flows": [
+    "PASS Product form: 'The cashier can set this price at the till' checkbox (data-testid price-editable-checkbox) shows help text, saves, and is still ticked on reopen; an unticked product reopens unticked. DB check: price_editable true/false stored correctly",
+    "PASS Non-editable product in cart has no cart-price-input-*; editable product has cart-price-input-{id}@{price}",
+    "PASS Reduce 30000->25500: line total updates to 25,500 and the note reads '−15% off the UGX 30,000 list price'. Raise to 33000: '+10% on the UGX 30,000 list price'",
+    "PASS Re-adding the same product after changing its price makes a separate line at list price (2 lines); adding it again adds qty to the list-price line (qty 2), not to the edited line",
+    "PASS Cash checkout (Cash & Change dialog > Exact > Complete & Open Drawer): POST /api/sales 200, items sent with price_edited=true, price_adjust_pct=-15, list_price=30000; backend echoed price_adjust_pct -15.0; receipt dialog stays visible (>6s); cart clears; no console errors",
+    "PASS Backup pairs panel: renders, empty URL shows toast, URL without https returns 400 with clear message (expected), pairing with a dummy https://test-standby.invalid shows the one-time token box, the row shows 'Nothing sent yet', remove (window.confirm accepted) removes the row. 'Send a copy now' was NOT clicked (no live remote)"
+  ],
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Receipt.jsx (on-screen receipt dialog + browser Print Receipt, roll and A4 layouts)", "issue": "Till-edited line prints only qty/unit/total. No 'Discount 15% (was 30,000)' row, because Receipt.jsx never reads item.price_adjust_pct / list_price (only bulk discount_pct). The user asked for the change to print on the receipt as a percentage discount. It works only on a paired ESC/POS printer via tillPrinter.printSaleReceipt. Seen on receipt INV-20261201-0005: 'TEST_Matooke bunch 1 25,500 25,500' with no discount row.", "selector": "[role=dialog] receipt", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Product form", "issues": ["The price-editable checkbox sits inside the produce/livestock 'grows through stages' block, right above the 'GROWS INTO ANOTHER ITEM (OLDER WAY)' heading. It looks like a produce-only option; give it its own row like the 'Sell online' and 'Exit restricted' rows"]},
+      {"screen": "Paired deployments panel", "issues": ["After you remove a pair, the green 'Shown once — paste this on TEST_Standby' token box stays on screen while the list says 'Not paired with anything yet'. Clear `issued` when that pair is removed", "Unpairing uses the browser's window.confirm instead of the app's confirm dialog that is used elsewhere"]},
+      {"screen": "Till cart", "issues": ["Each line still has the 'Override discount %' input, so a till-edited line can also take an override discount on top. Decide whether both should apply, and if they do, make the receipt show both"]}
+    ]
+  },
+  "critical_code_review_comments": [
+    "sales.py ~139: price_adjust_pct is worked out from the list_price the client sends, not the catalogue/store price in the DB. Someone could send a fake list_price to hide the size of a discount on the receipt and in the books. Look up the product's store price on the server instead",
+    "sales.py only checks lines flagged price_edited. The review note says other lines are 'forced back to catalogue price', but that is not in this block. Make sure a non-editable line whose unit_price differs from the catalogue price, sent with price_edited=false, is also corrected or rejected (backend pytest reportedly covers this; not re-checked here because this was a frontend-only run)",
+    "ProductsPage.jsx is far over 700 lines (2800+). Consider pulling the cart into its own component"
+  ],
+  "test_report_links": [],
+  "action_items": [
+    "HIGH: In components/Receipt.jsx, add a row under each item where price_adjust_pct != 0 reading 'Discount X%' or 'Mark-up X%' and 'was <list_price>', in both the roll and the A4 table layouts, so the browser receipt matches tillPrinter.js",
+    "Minor: clear the issued-token box in BackupPairsPanel when that pair is removed; use the app's confirm dialog",
+    "Minor: move the price-editable checkbox out of the produce block in the product form",
+    "Review: work out the till price % from the server-side list price, not the one the client sends"
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "100% of requested flows (6/6); 1 HIGH receipt-rendering gap against the user requirement"},
+  "test_credentials": "admin@5812uganda.org / Admin@5812. The app runs under the tenant prefix: /5812global/sales (the till is at /sales, not /products) and /5812global/admin. Calling page.goto('/products') signs you out to /login.",
+  "seed_data_creation": "Through the UI I created TEST_Plain soap (prod_87e9df70), TEST_Matooke bunch (prod_b8bce258, price_editable), sale INV-20261201-0005 and pair TEST_Standby. All were deleted by id afterwards (the pair through the UI). Nothing else referenced the sale id.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login uses input[placeholder*='Email, phone'] and then waits for **/dashboard**. Cart test ids look like cart-qty-input-{productId}@{unitPrice} for editable items. Changing the price input re-keys the line (press Enter or blur to commit). Checkout opens a 'Cash & Change' dialog: click Exact, then 'Complete & Open Drawer'. Unpair uses window.confirm, so add a page.on('dialog') handler that accepts it. Seeded data: the 'ZT Goat meat (kg)' item is in the DB TWICE (prod_8b4e9d47 and prod_1931f91f), at price 20000, not the 15000 the brief said. Probably left over from the backend tests; I did not touch them."
+}

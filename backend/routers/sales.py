@@ -123,20 +123,32 @@ async def create_sale(data: SaleCreate, current_user: dict = Depends(get_current
     # percentage the cashier gave away (or added).
     repriced = [it for it in (doc.get("items") or []) if it.get("price_edited")]
     if repriced:
-        allowed = set()
+        allowed = {}
         async for p in db.products.find(
             {"id": {"$in": [it.get("product_id") for it in repriced]}, "price_editable": True},
-            {"_id": 0, "id": 1},
+            {"_id": 0, "id": 1, "price": 1, "store_prices": 1, "variants": 1},
         ):
-            allowed.add(p["id"])
+            allowed[p["id"]] = p
         for it in repriced:
-            if it.get("product_id") not in allowed:
+            product = allowed.get(it.get("product_id"))
+            if not product:
                 raise HTTPException(
                     status_code=400,
                     detail=f"The price of {it.get('name') or 'that item'} can't be changed at the till — "
                            "tick 'The cashier can set this price at the till' on the product first",
                 )
-            listed = float(it.get("list_price") or 0)
+            # The list price always comes from the catalogue, never from the till,
+            # so nobody can make a discount look smaller than it was.
+            listed = 0.0
+            if it.get("variant_id"):
+                for v in (product.get("variants") or []):
+                    if v.get("id") == it["variant_id"]:
+                        listed = float(v.get("price") or 0)
+                        break
+            if not listed:
+                listed = float((product.get("store_prices") or {}).get(doc.get("location_id")) or 0) \
+                    or float(product.get("price") or 0)
+            it["list_price"] = listed
             unit = float(it.get("unit_price") or it.get("price") or 0)
             it["price_adjust_pct"] = round(((unit - listed) / listed) * 1000) / 10 if listed > 0 else 0
             it["price_set_by"] = current_user.get("name", "")

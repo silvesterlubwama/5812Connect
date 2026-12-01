@@ -209,6 +209,17 @@ export default function Receipt({ sale, storeSettings = {}, storeName = '58:12 G
                       <span style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>+{linePackaging.toLocaleString()}</span>
                     </div>
                   )}
+                  {Number(item.price_adjust_pct || 0) !== 0 && (
+                    <div className="item-sum" data-testid={`receipt-price-adjust-${i}`}
+                         style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 10, color: item.price_adjust_pct < 0 ? '#047857' : '#92400e' }}>
+                      <span style={{ paddingLeft: 10 }}>
+                        {item.price_adjust_pct < 0 ? 'Discount' : 'Mark-up'} {Math.abs(item.price_adjust_pct)}%
+                      </span>
+                      <span style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                        was {Number(item.list_price || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
                   {lineDiscount > 0 && (
                     <div className="item-sum" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 10, color: '#047857' }}>
                       <span style={{ paddingLeft: 10 }}>− {item.discount_pct}% bulk discount</span>
@@ -249,6 +260,15 @@ export default function Receipt({ sale, storeSettings = {}, storeName = '58:12 G
                       <tr style={{ fontSize: 10, color: '#555' }}>
                         <td colSpan={3} style={{ paddingLeft: 8 }}>+ {item.packaging_label || 'Packaging'}</td>
                         <td className="num" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>+{linePackaging.toLocaleString()}</td>
+                      </tr>
+                    )}
+                    {Number(item.price_adjust_pct || 0) !== 0 && (
+                      <tr style={{ fontSize: 10, color: item.price_adjust_pct < 0 ? '#047857' : '#92400e' }}
+                          data-testid={`receipt-a4-price-adjust-${i}`}>
+                        <td colSpan={3} style={{ paddingLeft: 8 }}>
+                          {item.price_adjust_pct < 0 ? 'Discount' : 'Mark-up'} {Math.abs(item.price_adjust_pct)}% · was {Number(item.list_price || 0).toLocaleString()}
+                        </td>
+                        <td className="num" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}></td>
                       </tr>
                     )}
                     {lineDiscount > 0 && (

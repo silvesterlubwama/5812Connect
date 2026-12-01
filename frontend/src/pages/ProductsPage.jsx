@@ -1980,19 +1980,6 @@ export default function ProductsPage() {
                     has_variants: e.target.checked ? true : productForm.has_variants })} />
                 This is produce or livestock that grows through stages
               </label>
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <input type="checkbox" className="accent-primary" data-testid="price-editable-checkbox"
-                  checked={!!productForm.price_editable}
-                  onChange={e => setProductForm({ ...productForm, price_editable: e.target.checked })} />
-                The cashier can set this price at the till
-              </label>
-              {productForm.price_editable && (
-                <p className="text-[11px] text-muted-foreground" data-testid="price-editable-help">
-                  For things weighed or haggled over — meat, matooke, milk. The till price can go up or
-                  down, the same item can appear on one receipt at two prices, and each line prints the
-                  percentage off (or on) the {fmt(Number(productForm.price) || 0, productForm.currency)} list price.
-                </p>
-              )}
               {productForm.is_produce ? (
                 <p className="text-[11px] text-muted-foreground" data-testid="produce-help">
                   Add each stage as a variant below — Day-old chicks, 4 Week Broilers — in order, each
@@ -2045,6 +2032,19 @@ export default function ProductsPage() {
                 setProducts(prev => prev.map(p => (p.id === editingProduct?.id ? { ...p, images: imgs, image_url: imgs[0] || '' } : p)));
               }}
             />
+            <label className="flex items-start gap-2 text-xs cursor-pointer p-2 rounded border bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/40" data-testid="product-price-editable-row">
+              <input type="checkbox" className="mt-0.5 accent-primary" data-testid="price-editable-checkbox"
+                checked={!!productForm.price_editable}
+                onChange={e => setProductForm({ ...productForm, price_editable: e.target.checked })} />
+              <span>
+                <strong>The cashier can set this price at the till</strong>
+                <span className="block text-[11px] text-muted-foreground" data-testid="price-editable-help">
+                  For things weighed or haggled over — meat, matooke, milk. The till price can go up or
+                  down, the same item can appear on one receipt at two prices, and each line prints the
+                  percentage off (or on) the {fmt(Number(productForm.price) || 0, productForm.currency)} list price.
+                </span>
+              </span>
+            </label>
             {/* iter319: opt-in publishing to the public shop. Off by default —
                 nothing reaches the public page unless someone ticks it. */}
             <label className="flex items-start gap-2 text-xs cursor-pointer p-2 rounded border bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-900/40" data-testid="product-sell-online-row">

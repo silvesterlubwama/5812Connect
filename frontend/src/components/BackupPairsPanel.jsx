@@ -14,12 +14,17 @@ import { Badge } from './ui/badge';
 import { Link2, Send, Trash2, Copy, ShieldCheck } from 'lucide-react';
 import api from '../services/api';
 import { toast } from 'sonner';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from './ui/alert-dialog';
 
 export default function BackupPairsPanel() {
   const [pairs, setPairs] = useState([]);
   const [held, setHeld] = useState([]);
   const [form, setForm] = useState({ partner_url: '', label: '', token: '' });
   const [issued, setIssued] = useState(null);
+  const [confirming, setConfirming] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
@@ -52,10 +57,12 @@ export default function BackupPairsPanel() {
     } catch (e) { toast.error(e?.response?.data?.detail || 'Could not start the copy'); }
   };
 
-  const unpair = async (id, label) => {
-    if (!window.confirm(`Stop backing up to ${label}? Copies already held there stay where they are.`)) return;
+  const unpair = async () => {
+    const pair = confirming;
+    setConfirming(null);
     try {
-      await api.delete(`/admin/backup-pairs/${id}`);
+      await api.delete(`/admin/backup-pairs/${pair.id}`);
+      if (issued?.id === pair.id) setIssued(null);
       toast.success('Unpaired');
       await load();
     } catch (e) { toast.error(e?.response?.data?.detail || 'Could not unpair'); }
@@ -127,7 +134,7 @@ export default function BackupPairsPanel() {
                 <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => pushNow(p.id)} data-testid={`pair-push-${p.id}`}>
                   <Send size={11} className="mr-1" /> Send a copy now
                 </Button>
-                <Button size="sm" variant="ghost" className="h-7 text-[11px] text-destructive" onClick={() => unpair(p.id, p.label)} data-testid={`pair-remove-${p.id}`}>
+                <Button size="sm" variant="ghost" className="h-7 text-[11px] text-destructive" onClick={() => setConfirming(p)} data-testid={`pair-remove-${p.id}`}>
                   <Trash2 size={11} />
                 </Button>
               </div>
@@ -154,6 +161,20 @@ export default function BackupPairsPanel() {
           </div>
         )}
       </CardContent>
+      <AlertDialog open={!!confirming} onOpenChange={o => { if (!o) setConfirming(null); }}>
+        <AlertDialogContent data-testid="pair-remove-confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop backing up to {confirming?.label}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Nothing more will be sent there. Copies already held on that server stay where they are.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="pair-remove-cancel">Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={unpair} data-testid="pair-remove-confirm-btn">Unpair</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   );
 }
