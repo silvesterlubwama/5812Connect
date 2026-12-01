@@ -3711,3 +3711,18 @@ still 11. Testing agent: iteration_274 found one HIGH (integer stock truncation)
 five minor issues, all fixed; iteration_275 passed all six retests. Known unrelated
 pre-existing failure: `test_case_sponsor_iter170` (external sponsors stopped creating
 guest records back in iter299).
+
+## iter435 — 2026-12-01 — Payslips print in two copies
+
+- Every payslip PDF now comes out as two pages carrying identical figures:
+  page 1 stamped **Employee copy** ("keep it for your records"), page 2 stamped
+  **Office copy · to be signed** with a signature block — Received by (employee)
+  and Paid by (HR / Finance), each with its own date line — and a footer asking
+  for it back for the payroll file.
+- Applies everywhere a slip is produced: the per-payslip download, the bulk
+  period ZIP (verified: 4 slips, 2 pages each) and the emailed copy.
+- Two small fixes while in there: the slip header uses the organisation's own
+  logo from Settings and falls back to its name instead of a hard-coded image
+  that 404s, and the render runs off the event loop like the other PDFs.
+- Test: `test_a_payslip_prints_an_employee_copy_and_a_signable_office_copy` in
+  tests/test_iter434_weighed_prices_log_staff_list.py — 16 passed in that file.

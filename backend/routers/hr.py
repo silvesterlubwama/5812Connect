@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from deps import db, get_current_user, require_staff, require_manager, require_director, require_admin, _audit, logger, get_campus_filter, get_role_level, require_hr_view, can_view_pay, require_pay_view
 from datetime import datetime, timezone, date as dt_date, timedelta as td
 from typing import Optional, List, Tuple
+import asyncio
 import calendar
 import uuid
 
@@ -4569,7 +4570,12 @@ async def _generate_payslip_pdf_bytes(payslip_id: str, fx: dict = None) -> bytes
     <div class='row'><span>Employer contributions (not paid to staff)</span><span>{fmt(employer_cost)}</span></div>
     <div class='row'><span>Total cost of employment</span><span><strong>{fmt(total_cost)}</strong></span></div>
   </div>"""
-    html = f"""<html><head><meta charset='utf-8' /><style>
+    settings_doc = await db.settings.find_one({"_key": "global"}, {"_id": 0, "logo_url": 1, "org_name": 1}) or {}
+    org_name = settings_doc.get("org_name") or "58:12 Global"
+    logo_html = (f"<img src='{settings_doc['logo_url']}' class='logo' />" if settings_doc.get("logo_url")
+                 else f"<div style='font-size:17px;font-weight:700'>{org_name}</div>")
+
+    css = f"""<style>
 @page {{ size: A4; margin: 16mm; }}
 body {{ font-family: -apple-system, 'Helvetica Neue', Arial, sans-serif; color:#0f172a; }}
 .head {{ display:flex; justify-content:space-between; align-items:flex-start; padding-bottom:10px; border-bottom:2px solid #0f172a; }}
@@ -4588,11 +4594,24 @@ th {{ font-size:10.5px; color:#64748b; background:#f8fafc; }}
 .status {{ display:inline-block; padding:2px 8px; border-radius:99px; font-size:10px; font-weight:600; text-transform:uppercase; background:#e2e8f0; color:#0f172a; }}
 .status.paid {{ background:#dcfce7; color:#166534; }}
 .status.draft {{ background:#fef3c7; color:#92400e; }}
-</style></head><body>
+.copy {{ page-break-after: always; }}
+.copy:last-child {{ page-break-after: auto; }}
+.copytag {{ display:inline-block; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:700;
+            text-transform:uppercase; letter-spacing:0.6px; border:1px solid #0f172a; }}
+.sign {{ margin-top:8mm; }}
+.sign table {{ font-size:11px; }}
+.sign td {{ border-bottom:none; padding:10px 8px 2px 0; vertical-align:bottom; }}
+.sign .line {{ border-bottom:1px solid #0f172a; height:14mm; }}
+.sign .cap {{ font-size:9.5px; color:#64748b; padding-top:2px; }}
+</style>"""
+
+    def _slip(copy_label: str, sign_block: str, note: str) -> str:
+        return f"""<div class='copy'>
   <div class='head'>
     <div>
-      <img src='https://i0.wp.com/5812-global.org/wp-content/uploads/2021/12/rgb_global_h.png?w=400&ssl=1' class='logo' />
-      <p class='meta' style='margin:6px 0 0 0'>58:12 Global &middot; Payslip</p>
+      {logo_html}
+      <p class='meta' style='margin:6px 0 0 0'>{org_name} &middot; Payslip</p>
+      <p style='margin:6px 0 0 0'><span class='copytag'>{copy_label}</span></p>
     </div>
     <div style='text-align:right'>
       <h1>Payslip &middot; {p.get('period','')}</h1>
@@ -4629,11 +4648,39 @@ th {{ font-size:10.5px; color:#64748b; background:#f8fafc; }}
   </div>
   {employer_block}
   {paid_note}
-  <p class='meta' style='margin-top:18mm; text-align:center'>This payslip is automatically generated. For corrections contact HR.</p>
-</body></html>"""
+  {sign_block}
+  <p class='meta' style='margin-top:6mm; text-align:center'>{note}</p>
+</div>"""
+
+    # Two pages, every time: one the employee keeps, one that comes back signed
+    # and goes in the file. Same figures on both — only the footer and the
+    # signature block differ.
+    office_sign = """
+  <div class='sign'>
+    <h2>Signatures</h2>
+    <table>
+      <tr>
+        <td style='width:48%'><div class='line'></div><div class='cap'>Received by (employee)</div></td>
+        <td style='width:4%'></td>
+        <td style='width:48%'><div class='line'></div><div class='cap'>Paid by (HR / Finance)</div></td>
+      </tr>
+      <tr>
+        <td><div class='line' style='height:8mm'></div><div class='cap'>Date</div></td>
+        <td></td>
+        <td><div class='line' style='height:8mm'></div><div class='cap'>Date</div></td>
+      </tr>
+    </table>
+  </div>"""
+    html = ("<html><head><meta charset='utf-8' />" + css + "</head><body>"
+            + _slip("Employee copy", "",
+                    "Your copy — keep it for your records. For corrections contact HR.")
+            + _slip("Office copy &middot; to be signed", office_sign,
+                    f"Office copy — sign and return to HR. {org_name} payroll file.")
+            + "</body></html>")
+
     from weasyprint import HTML
     try:
-        return HTML(string=html).write_pdf()
+        return await asyncio.to_thread(lambda: HTML(string=html).write_pdf())
     except Exception as e:
         logger.error(f"Payslip PDF failed: {e}")
         raise HTTPException(status_code=500, detail="PDF generation failed")

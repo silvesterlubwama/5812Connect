@@ -266,3 +266,37 @@ def test_a_weighed_write_off_can_be_half_a_kilo(shop):
         _run(products_router.record_stock_movement(
             SODA, {"delta": -0.5, "reason": "loss", "location_id": CAMPUS}, MANAGER))
     assert "whole number" in str(err.value)
+
+
+# ---- the payslip prints twice -------------------------------------------
+
+def test_a_payslip_prints_an_employee_copy_and_a_signable_office_copy():
+    import io
+
+    from pypdf import PdfReader
+
+    from routers import hr as hr_router
+
+    slip = {
+        "id": f"ps_zt_{TAG}", "staff_name": "Esther Nakato", "period": "2026-11",
+        "status": "paid", "currency": "UGX", "gross_salary": 900000, "allowances": 100000,
+        "deductions": 75000, "net_salary": 925000, "organization_id": GLOBAL_ORG,
+        "line_items": [{"description": "Basic pay", "amount": 900000}],
+    }
+    with org_bypass():
+        _run(raw_db.hr_payslips.insert_one(dict(slip)))
+    try:
+        pdf = _run(hr_router._generate_payslip_pdf_bytes(slip["id"]))
+        reader = PdfReader(io.BytesIO(pdf))
+        assert len(reader.pages) == 2, "a payslip has to come out as two pages"
+        first = reader.pages[0].extract_text()
+        second = reader.pages[1].extract_text()
+        assert "EMPLOYEE COPY" in first.upper()
+        assert "OFFICE COPY" in second.upper()
+        assert "Received by" in second and "Paid by" in second, "the office copy must be signable"
+        assert "Received by" not in first, "the employee's own copy needs no signature lines"
+        for page in (first, second):
+            assert "925,000" in page.replace("\u00a0", " "), "both copies must carry the same net pay"
+    finally:
+        with org_bypass():
+            _run(raw_db.hr_payslips.delete_many({"id": slip["id"]}))
