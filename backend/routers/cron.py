@@ -220,3 +220,24 @@ async def cron_backup_pair_push(
     from routers.backup_pairs import push_all_pairs
     background.add_task(push_all_pairs)
     return {"accepted": True}
+
+
+@router.post("/pair-heartbeat")
+async def cron_pair_heartbeat(
+    request: Request, background: BackgroundTasks,
+    authorization: str = Header(None), x_webhook_id: str = Header(None),
+):
+    """Every 15 minutes: is the paired deployment still answering? Two misses and
+    the admins get an email. Nothing switches over by itself."""
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    _authorize(authorization)
+    try:
+        envelope = await request.json()
+    except Exception:
+        envelope = {}
+    run_id = x_webhook_id or envelope.get("run_id") or ""
+    if await _seen_before(run_id, "pair-heartbeat"):
+        return {"accepted": True, "duplicate": True}
+    from routers.backup_pairs import check_partners
+    background.add_task(check_partners)
+    return {"accepted": True}

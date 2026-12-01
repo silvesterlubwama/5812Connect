@@ -107,7 +107,7 @@ async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, c
         pdf = HTML(string=html).write_pdf()
     except Exception as e:
         logger.error(f"Manifest PDF failed: {e}")
-        raise HTTPException(status_code=500, detail="PDF generation failed")
+        raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
     safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", (heading or "manifest"))[:60]
     filename = f"manifest_{safe_name}_{shipment_id[:8]}.pdf"
     return StreamingResponse(
@@ -285,7 +285,7 @@ async def shipment_schematic_pdf(shipment_id: str, current_user: dict = Depends(
         pdf = HTML(string=html).write_pdf()
     except Exception as e:
         logger.error(f"Schematic PDF failed: {e}")
-        raise HTTPException(status_code=500, detail="PDF generation failed")
+        raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
     safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", (ship_name or "schematic"))[:60]
     filename = f"schematic_{safe_name}_{shipment_id[:8]}.pdf"
     return StreamingResponse(
@@ -391,7 +391,7 @@ async def shipment_commercial_invoice_pdf(shipment_id: str, group: Optional[str]
         pdf = HTML(string=html).write_pdf()
     except Exception as e:
         logger.error(f"Commercial invoice PDF failed: {e}")
-        raise HTTPException(status_code=500, detail="PDF generation failed")
+        raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
     safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", (heading or "invoice"))[:60]
     filename = f"invoice_{safe_name}_{shipment_id[:8]}.pdf"
     return StreamingResponse(

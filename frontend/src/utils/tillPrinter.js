@@ -109,7 +109,8 @@ export function buildReceiptBytes(sale, opts = {}) {
     const line = it.line_total ?? (Number(it.price || 0) * qty);
     push(`${name.slice(0, columns)}\n`);
     const unit = Number(it.unit_price ?? it.price ?? 0);
-    push(row(`  ${qty} x ${unit.toLocaleString()}`, Number(line).toLocaleString(), columns));
+    const uom = it.weighed ? ` ${it.unit_of_measure || 'kg'}` : '';
+    push(row(`  ${qty}${uom} x ${unit.toLocaleString()}`, Number(line).toLocaleString(), columns));
     // A price set at the till prints as what it did to the list price, so the
     // customer and whoever checks the till can both see it.
     const pct = Number(it.price_adjust_pct || 0);

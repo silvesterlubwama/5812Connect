@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import useConfirm from '../hooks/useConfirm';
-import { ShoppingCart, Plus, Trash2, Edit2, Package, Receipt, RefreshCw, Minus, X, Search, MapPin, Settings, Download, Upload, Printer, Barcode } from 'lucide-react';
+import { PriceChangeLogDialog } from '../components/PriceChangeLogDialog';
+import { ShoppingCart, Plus, Trash2, Edit2, Package, Receipt, RefreshCw, Minus, X, Search, MapPin, Settings, Download, Upload, Printer, Barcode, History } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -65,7 +66,7 @@ const stockLabel = (stock, reorder) => {
   return `${stock} in stock`;
 };
 
-const emptyProduct = { name: '', price: '', currency: 'UGX', stock: '', category: '', sku: '', reorder_level: '5', location_id: '', is_exit_restricted: false, sell_online: false, images: [], is_universal: false, store_ids: [], store_stock: {}, store_prices: {}, grows_into_product_id: '', grow_after_days: '', is_kitchen_item: false, prep_station: '', is_produce: false, price_editable: false };
+const emptyProduct = { name: '', price: '', currency: 'UGX', stock: '', category: '', sku: '', reorder_level: '5', location_id: '', is_exit_restricted: false, sell_online: false, images: [], is_universal: false, store_ids: [], store_stock: {}, store_prices: {}, grows_into_product_id: '', grow_after_days: '', is_kitchen_item: false, prep_station: '', is_produce: false, price_editable: false, sold_by_weight: false, unit_of_measure: 'kg' };
 
 // A shared product is one catalogue entry several stores sell. Name, SKU and
 // the base price travel with it; stock is counted per store, and a store may
@@ -154,6 +155,7 @@ export default function ProductsPage() {
   const [customerName, setCustomerName] = useState('Walk-in Customer');
   const [selectedCustomerId, setSelectedCustomerId] = useState(null);
   const [activePricelist, setActivePricelist] = useState(null); // { id, name, discount_pct }
+  const [showPriceLog, setShowPriceLog] = useState(false);
   const [showPickCustomer, setShowPickCustomer] = useState(false);
   const [pickCustQuery, setPickCustQuery] = useState('');
   const [pickCustResults, setPickCustResults] = useState([]);
@@ -369,7 +371,9 @@ export default function ProductsPage() {
     if (effectiveStock <= 0) { toast.error(`${product.name}${variant ? ` (${variant.name})` : ''} is out of stock`); return; }
     const base = variant ? `${product.id}:${variant.id}` : product.id;
     const editable = product.price_editable === true;
-    const key = editable ? `${base}@${Number(effectivePrice || 0)}` : base;
+    const weighed = product.sold_by_weight === true;
+    const lineUid = weighed ? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}` : null;
+    const key = weighed ? `${base}#${lineUid}` : (editable ? `${base}@${Number(effectivePrice || 0)}` : base);
     setCart(prev => {
       const existing = prev.find(i => _cartKey(i) === key);
       if (existing) {
@@ -380,6 +384,9 @@ export default function ProductsPage() {
       return [...prev, {
         product_id: product.id,
         price_editable: editable,
+        weighed,
+        line_uid: lineUid,
+        unit_of_measure: weighed ? (product.unit_of_measure || 'kg') : null,
         list_price: Number(effectivePrice || 0),
         name: product.name + (variant ? ` — ${variant.name}` : ''),
         variant_id: variant?.id || null,
@@ -475,6 +482,7 @@ export default function ProductsPage() {
   // prices, so its price is part of what makes the line unique.
   const _cartKey = (i) => {
     const base = i.variant_id ? `${i.product_id}:${i.variant_id}` : i.product_id;
+    if (i.line_uid) return `${base}#${i.line_uid}`;   // weighed: each weighing stands alone
     return i.price_editable ? `${base}@${Number(i.unit_price || 0)}` : base;
   };
 
@@ -1035,7 +1043,7 @@ export default function ProductsPage() {
   const openAddProduct = () => { setEditingProduct(null); setProductForm({ ...emptyProduct, location_id: locationFilter !== 'all' ? locationFilter : '' }); setShowProductModal(true); };
   const openEditProduct = (p) => {
     setEditingProduct(p);
-    setProductForm({ name: p.name, price: String(p.price || 0), currency: p.currency || 'UGX', stock: String(p.stock || 0), category: p.category || '', sku: p.sku || '', reorder_level: String(p.reorder_level || 5), location_id: p.location_id || '', has_variants: p.has_variants || false, product_type: p.product_type || '', variants: p.variants || [], qty_discount_tiers: p.qty_discount_tiers || [], max_discount_pct: p.max_discount_pct ?? 20, is_exit_restricted: !!p.is_exit_restricted, sell_online: !!p.sell_online, images: p.images || [], is_universal: !!p.is_universal, store_ids: p.store_ids || [], store_stock: p.store_stock || {}, store_prices: p.store_prices || {}, grows_into_product_id: p.grows_into_product_id || '', grow_after_days: p.grow_after_days ? String(p.grow_after_days) : '', is_kitchen_item: !!p.is_kitchen_item, prep_station: p.prep_station || '', is_produce: !!p.is_produce, price_editable: !!p.price_editable });
+    setProductForm({ name: p.name, price: String(p.price || 0), currency: p.currency || 'UGX', stock: String(p.stock || 0), category: p.category || '', sku: p.sku || '', reorder_level: String(p.reorder_level || 5), location_id: p.location_id || '', has_variants: p.has_variants || false, product_type: p.product_type || '', variants: p.variants || [], qty_discount_tiers: p.qty_discount_tiers || [], max_discount_pct: p.max_discount_pct ?? 20, is_exit_restricted: !!p.is_exit_restricted, sell_online: !!p.sell_online, images: p.images || [], is_universal: !!p.is_universal, store_ids: p.store_ids || [], store_stock: p.store_stock || {}, store_prices: p.store_prices || {}, grows_into_product_id: p.grows_into_product_id || '', grow_after_days: p.grow_after_days ? String(p.grow_after_days) : '', is_kitchen_item: !!p.is_kitchen_item, prep_station: p.prep_station || '', is_produce: !!p.is_produce, price_editable: !!p.price_editable, sold_by_weight: !!p.sold_by_weight, unit_of_measure: p.unit_of_measure || 'kg' });
     setShowProductModal(true);
   };
 
@@ -1045,6 +1053,8 @@ export default function ProductsPage() {
       const data = { ...productForm, price: parseFloat(productForm.price), stock: parseInt(productForm.stock) || 0, reorder_level: parseInt(productForm.reorder_level) || 5,
         is_produce: !!productForm.is_produce,
         price_editable: !!productForm.price_editable,
+        sold_by_weight: !!productForm.sold_by_weight,
+        unit_of_measure: productForm.unit_of_measure || 'kg',
         grows_into_product_id: productForm.is_produce ? null : (productForm.grows_into_product_id || null),
         grow_after_days: productForm.grow_after_days ? parseInt(productForm.grow_after_days) : null,
         is_kitchen_item: !!productForm.is_kitchen_item,
@@ -1407,11 +1417,28 @@ export default function ProductsPage() {
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium truncate">{item.name}</p>
                         <p className="text-[10px] text-muted-foreground">
-                          {fmt(item.unit_price, activeCurrency)} each
+                          {fmt(item.unit_price, activeCurrency)} {item.weighed ? `per ${item.unit_of_measure || 'kg'}` : 'each'}
                           {item.units_per_pack > 1 && <span className="ml-1 opacity-70">· {item.units_per_pack} units/pack</span>}
                           {lineCalc.discount_pct > 0 && <span className="ml-1 px-1 rounded bg-green-100 text-green-700 font-semibold">-{lineCalc.discount_pct}%</span>}
                         </p>
                       </div>
+                      {item.weighed ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number" min="0" step="any" value={item.qty}
+                          onChange={(e) => {
+                            const w = Math.max(0, parseFloat(e.target.value) || 0);
+                            const key = _cartKey(item);
+                            setCart(prev => prev.map(i => _cartKey(i) === key ? { ...i, qty: w } : i));
+                          }}
+                          className="h-5 w-16 text-xs font-semibold text-center bg-background border border-border rounded outline-none focus:ring-1 focus:ring-primary [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                          data-testid={`cart-weight-input-${_cartKey(item)}`}
+                          aria-label="Weight"
+                          autoFocus
+                        />
+                        <span className="text-[10px] text-muted-foreground">{item.unit_of_measure || 'kg'}</span>
+                      </div>
+                      ) : (
                       <div className="flex items-center gap-1">
                         <button className="h-5 w-5 rounded bg-secondary flex items-center justify-center hover:bg-border" onClick={() => updateQty(item, -1)} aria-label="Decrease quantity"><Minus size={10} /></button>
                         <input
@@ -1437,6 +1464,7 @@ export default function ProductsPage() {
                         />
                         <button className="h-5 w-5 rounded bg-secondary flex items-center justify-center hover:bg-border" onClick={() => updateQty(item, 1)} aria-label="Increase quantity"><Plus size={10} /></button>
                       </div>
+                      )}
                       {item.price_editable && (
                         <div className="flex items-center gap-1">
                           <span className="text-[9px] text-muted-foreground">@</span>
@@ -1642,8 +1670,14 @@ export default function ProductsPage() {
               onChanged={fetchAll}
             />
           </div>
-          <div className="flex justify-end mb-3">
+          <div className="flex justify-end gap-2 mb-3">
+            {canIssueProductBarcodes && (
+              <Button size="sm" variant="outline" className="gap-2" onClick={() => setShowPriceLog(true)} data-testid="price-log-btn">
+                <History size={14} /> Price changes
+              </Button>
+            )}
             <Button size="sm" className="gap-2" onClick={openAddProduct} data-testid="add-product-btn"><Plus size={14} /> Add Product</Button>
+            <PriceChangeLogDialog open={showPriceLog} onOpenChange={setShowPriceLog} locationId={saleLocationId} />
           </div>
           {loading ? (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{[1,2,3].map(i => <div key={i} className="h-32 bg-muted animate-pulse rounded-xl" />)}</div>
@@ -2032,6 +2066,35 @@ export default function ProductsPage() {
                 setProducts(prev => prev.map(p => (p.id === editingProduct?.id ? { ...p, images: imgs, image_url: imgs[0] || '' } : p)));
               }}
             />
+            <div className="p-2 rounded border bg-sky-50 dark:bg-sky-950/20 border-sky-200 dark:border-sky-900/40 space-y-2" data-testid="product-sold-by-weight-row">
+              <label className="flex items-start gap-2 text-xs cursor-pointer">
+                <input type="checkbox" className="mt-0.5 accent-primary" data-testid="sold-by-weight-checkbox"
+                  checked={!!productForm.sold_by_weight}
+                  onChange={e => setProductForm({ ...productForm, sold_by_weight: e.target.checked })} />
+                <span>
+                  <strong>Sold by weight or measure</strong>
+                  <span className="block text-[11px] text-muted-foreground">
+                    The price above is per unit. At the till the cashier types the weight and the
+                    line works itself out — 2.4 × {fmt(Number(productForm.price) || 0, productForm.currency)}.
+                  </span>
+                </span>
+              </label>
+              {productForm.sold_by_weight && (
+                <div className="flex items-center gap-2 pl-6">
+                  <span className="text-[11px] text-muted-foreground">Priced per</span>
+                  <select className="h-7 text-xs rounded border border-border bg-background px-2"
+                    value={productForm.unit_of_measure || 'kg'}
+                    onChange={e => setProductForm({ ...productForm, unit_of_measure: e.target.value })}
+                    data-testid="unit-of-measure-select">
+                    <option value="kg">kilo (kg)</option>
+                    <option value="g">gram (g)</option>
+                    <option value="litre">litre</option>
+                    <option value="bunch">bunch</option>
+                    <option value="piece">piece</option>
+                  </select>
+                </div>
+              )}
+            </div>
             <label className="flex items-start gap-2 text-xs cursor-pointer p-2 rounded border bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/40" data-testid="product-price-editable-row">
               <input type="checkbox" className="mt-0.5 accent-primary" data-testid="price-editable-checkbox"
                 checked={!!productForm.price_editable}
@@ -3056,4 +3119,3 @@ function PeripheralDiagnostics() {
     </>
   );
 }
-

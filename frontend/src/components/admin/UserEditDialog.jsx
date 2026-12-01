@@ -420,6 +420,9 @@ export function UserEditDialog({ open, onOpenChange, selectedUser, editForm, set
                 <p className="text-[11px] text-muted-foreground">Security contractors are pinned to the checkpoint terminal and cannot access the main app or portal.</p>
               </div>
             )}
+            <div className="space-y-2"><Label>Responsibilities</Label>
+              <Textarea rows={2} value={editForm.responsibilities || ''} placeholder="What this person is responsible for — prints on the staff list"
+                onChange={e => setEditForm({...editForm, responsibilities: e.target.value})} data-testid="user-responsibilities" /></div>
             <div className="space-y-2"><Label>Notes</Label><Textarea rows={2} value={editForm.notes || ''} onChange={e => setEditForm({...editForm, notes: e.target.value})} /></div>
             <div className="flex gap-3 pt-2">
               <Button variant="outline" className="flex-1" onClick={() => onOpenChange(false)}>Cancel</Button>

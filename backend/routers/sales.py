@@ -152,6 +152,31 @@ async def create_sale(data: SaleCreate, current_user: dict = Depends(get_current
             unit = float(it.get("unit_price") or it.get("price") or 0)
             it["price_adjust_pct"] = round(((unit - listed) / listed) * 1000) / 10 if listed > 0 else 0
             it["price_set_by"] = current_user.get("name", "")
+
+    # Weighed goods: the weight is the quantity, and the per-unit price comes
+    # from the catalogue unless the item is also priced at the till.
+    weighed = [it for it in (doc.get("items") or []) if it.get("weighed")]
+    if weighed:
+        known = {}
+        async for p in db.products.find(
+            {"id": {"$in": [it.get("product_id") for it in weighed]}, "sold_by_weight": True},
+            {"_id": 0, "id": 1, "price": 1, "store_prices": 1, "unit_of_measure": 1},
+        ):
+            known[p["id"]] = p
+        for it in weighed:
+            product = known.get(it.get("product_id"))
+            if not product:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{it.get('name') or 'That item'} isn't sold by weight — tick 'Sold by weight or measure' on the product first",
+                )
+            if float(it.get("qty") or 0) <= 0:
+                raise HTTPException(status_code=400, detail=f"Put the weight in for {it.get('name') or 'that item'}")
+            it["unit_of_measure"] = it.get("unit_of_measure") or product.get("unit_of_measure") or "kg"
+            if not it.get("price_edited"):
+                it["unit_price"] = float((product.get("store_prices") or {}).get(doc.get("location_id")) or 0) \
+                    or float(product.get("price") or 0)
+                it["line_total"] = round(float(it["unit_price"]) * float(it["qty"]), 2)
     # Capture store name on the sale for the receipt header.
     # Priority: store_settings.store_name (custom branded name) → location.name → blank.
     # ALSO auto-tag the sale to the default cash/bank/momo chart account for this store
@@ -187,6 +212,31 @@ async def create_sale(data: SaleCreate, current_user: dict = Depends(get_current
                 doc["deposit_to_account_id"] = default_acct_id
                 doc["deposit_auto_tagged"] = True
     await db.sales.insert_one(doc)
+    # The price log: what the till set, and what came off the scale.
+    try:
+        from routers.price_log import log_price_event
+        for it in (doc.get("items") or []):
+            if it.get("price_edited"):
+                await log_price_event("till_price", user=current_user,
+                                      product_id=it.get("product_id") or "",
+                                      product_name=it.get("name") or "",
+                                      variant_id=it.get("variant_id"),
+                                      old_price=it.get("list_price") or 0,
+                                      new_price=it.get("unit_price") or it.get("price") or 0,
+                                      qty=float(it.get("qty") or 1), unit=it.get("unit_of_measure") or "",
+                                      location_id=doc.get("location_id") or "", sale_id=sale_id)
+            elif it.get("weighed"):
+                await log_price_event("weighed", user=current_user,
+                                      product_id=it.get("product_id") or "",
+                                      product_name=it.get("name") or "",
+                                      variant_id=it.get("variant_id"),
+                                      old_price=it.get("unit_price") or 0,
+                                      new_price=it.get("unit_price") or 0,
+                                      qty=float(it.get("qty") or 0), unit=it.get("unit_of_measure") or "",
+                                      location_id=doc.get("location_id") or "", sale_id=sale_id,
+                                      note=f"{it.get('qty')} {it.get('unit_of_measure') or 'unit'}")
+    except Exception as ex:
+        logger.warning(f"[prices] price log skipped for {sale_id}: {ex}")
     if doc.get("deposit_to_account_id"):
         from routers.chart_accounts import invalidate_balance_cache
         invalidate_balance_cache([doc["deposit_to_account_id"]])

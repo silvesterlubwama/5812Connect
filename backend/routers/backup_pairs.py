@@ -271,3 +271,66 @@ async def push_all_pairs() -> dict:
         sent += 1 if result.get("sent") else 0
         failed += 0 if result.get("sent") else 1
     return {"pairs": len(pairs), "sent": sent, "failed": failed}
+
+
+async def check_partners() -> dict:
+    """Is the other side still answering?
+
+    The spare does nothing on its own — it only shouts. Two misses in a row (so
+    a single blip stays quiet) and every admin on the organisation gets an
+    email saying which deployment went silent and what to do about it.
+    """
+    import httpx
+    from email_helpers import send_notification_email
+    with org_bypass():
+        pairs = await raw_db.backup_pairs.find({"enabled": True}, {"_id": 0}).to_list(50)
+    checked, alerted, recovered = 0, 0, 0
+    for pair in pairs:
+        checked += 1
+        stamp = datetime.now(timezone.utc).isoformat()
+        reachable, detail = True, ""
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.get(f"{pair['partner_url']}/api/health")
+            reachable = r.status_code < 500
+            if not reachable:
+                detail = f"HTTP {r.status_code}"
+        except Exception as e:
+            reachable, detail = False, str(e)[:200]
+
+        misses = 0 if reachable else int(pair.get("missed_checks") or 0) + 1
+        update = {"last_check_at": stamp, "missed_checks": misses,
+                  "last_check_error": "" if reachable else detail}
+        if reachable and int(pair.get("missed_checks") or 0) >= 2:
+            recovered += 1
+            update["alerted_at"] = None
+        with org_bypass():
+            await raw_db.backup_pairs.update_one({"id": pair["id"]}, {"$set": update})
+
+        if misses == 2:
+            with org_bypass():
+                admins = await raw_db.users.find(
+                    {"organization_id": pair["organization_id"],
+                     "role": {"$in": ["admin", "system_admin", "Executive Director", "director"]},
+                     "status": {"$ne": "inactive"}},
+                    {"_id": 0, "email": 1, "name": 1},
+                ).to_list(20)
+            body = f"""
+              <p><strong>{pair.get('label') or pair['partner_url']}</strong> has not answered its last two checks.</p>
+              <p>Address: {pair['partner_url']}<br/>Last reply: {pair.get('last_check_at') or 'unknown'}<br/>
+                 What came back: {detail or 'no reply'}</p>
+              <p>This deployment is still running and still holding that server's backups. Nothing has
+                 switched over by itself. If the other side is really down, restore its newest copy
+                 here from <em>Admin → Data &amp; Backup → Paired deployments</em> and point the traffic
+                 at this address.</p>"""
+            for a in admins:
+                if a.get("email"):
+                    try:
+                        await send_notification_email(
+                            a["email"], f"Standby alert — {pair.get('label') or 'paired deployment'} is not answering", body)
+                        alerted += 1
+                    except Exception as e:
+                        logger.warning("Standby alert to %s failed: %s", a.get("email"), e)
+            with org_bypass():
+                await raw_db.backup_pairs.update_one({"id": pair["id"]}, {"$set": {"alerted_at": stamp}})
+    return {"checked": checked, "alerted": alerted, "recovered": recovered}

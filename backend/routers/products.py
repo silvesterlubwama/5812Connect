@@ -122,6 +122,10 @@ class ProductCreate(BaseModel):
     is_produce: bool = False
     # Weighed or haggled-over goods: the cashier sets the price at the till.
     price_editable: bool = False
+    # Sold by weight or measure: `price` is per unit_of_measure and the till
+    # works the line out from the weight the cashier types in.
+    sold_by_weight: bool = False
+    unit_of_measure: Optional[str] = "kg"
     prep_station: Optional[str] = None
 
 class ProductUpdate(BaseModel):
@@ -148,6 +152,8 @@ class ProductUpdate(BaseModel):
     prep_station: Optional[str] = None
     is_produce: Optional[bool] = None
     price_editable: Optional[bool] = None
+    sold_by_weight: Optional[bool] = None
+    unit_of_measure: Optional[str] = None
 
 # ========== PRODUCTS ==========
 
@@ -235,6 +241,17 @@ async def update_product(product_id: str, data: ProductUpdate, current_user: dic
         _seed_store_stock(merged)
         update_data["store_stock"] = merged.get("store_stock") or {}
     await db.products.update_one({"id": product_id}, {"$set": update_data})
+    # A catalogue price edit goes in the price log so a manager can see it next
+    # to what the tills did that week.
+    if "price" in update_data and float(update_data["price"] or 0) != float(existing.get("price") or 0):
+        try:
+            from routers.price_log import log_price_event
+            await log_price_event("catalogue", user=current_user, product_id=product_id,
+                                  product_name=existing.get("name") or update_data.get("name") or "",
+                                  old_price=existing.get("price") or 0, new_price=update_data["price"],
+                                  location_id=existing.get("location_id") or "")
+        except Exception as ex:
+            logger.warning(f"[prices] catalogue price not logged for {product_id}: {ex}")
     return await db.products.find_one({"id": product_id}, {"_id": 0})
 
 @router.delete("/products/{product_id}")

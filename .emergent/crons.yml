@@ -38,3 +38,10 @@ crons:
     endpoint: "{{BASE_URL}}/api/cron/backup-pair-push"
     method: POST
     enabled: true
+  - name: pair-heartbeat
+    description: "Checks every 15 minutes that the paired deployment still answers, and emails the admins after two misses"
+    cron: "*/15 * * * *"
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    endpoint: "{{BASE_URL}}/api/cron/pair-heartbeat"
+    method: POST
+    enabled: true

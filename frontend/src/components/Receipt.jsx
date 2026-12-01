@@ -197,7 +197,7 @@ export default function Receipt({ sale, storeSettings = {}, storeName = '58:12 G
                   </div>
                   <div className="item-sum" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11 }}>
                     <span className="qty" style={{ whiteSpace: 'nowrap', color: '#333', paddingLeft: 10 }}>
-                      {`${item.qty} × ${(item.unit_price || 0).toLocaleString()}`}
+                      {`${item.qty}${item.weighed ? ` ${item.unit_of_measure || 'kg'}` : ''} × ${(item.unit_price || 0).toLocaleString()}`}
                     </span>
                     <span className="amt" style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                       {lineSubtotal.toLocaleString()}
@@ -252,7 +252,7 @@ export default function Receipt({ sale, storeSettings = {}, storeName = '58:12 G
                         {item.name}
                         {item.variant_name && <div style={{ fontSize: 9, color: '#555' }}>{item.variant_name}</div>}
                       </td>
-                      <td className="num" style={{ textAlign: 'right', padding: '3px 6px', whiteSpace: 'nowrap' }}>{item.qty}</td>
+                      <td className="num" style={{ textAlign: 'right', padding: '3px 6px', whiteSpace: 'nowrap' }}>{item.qty}{item.weighed ? ` ${item.unit_of_measure || 'kg'}` : ''}</td>
                       <td className="num" style={{ textAlign: 'right', padding: '3px 6px', whiteSpace: 'nowrap' }}>{(item.unit_price || 0).toLocaleString()}</td>
                       <td className="num" style={{ textAlign: 'right', padding: '3px 0', whiteSpace: 'nowrap' }}>{lineSubtotal.toLocaleString()}</td>
                     </tr>

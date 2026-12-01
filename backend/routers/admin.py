@@ -392,7 +392,7 @@ async def admin_update_user(user_id: str, data: dict, current_user: dict = Depen
                       # inside a campus (e.g., a social worker who's both HR
                       # and Social Work). `department_ids` is the array;
                       # `department` (singular) is preserved for legacy views.
-                      "department_ids", "notes",
+                      "department_ids", "notes", "responsibilities",
                       "secondary_roles", "is_parent", "is_customer", "is_donor", "is_guest", "is_medical", "is_resident", "has_restricted_access", "resident_location_id", "pin_lookup",
                       "location_id", "location_ids", "title", "extension", "extension_pin", "forward_to",
                       "gender", "date_of_birth", "group", "program",

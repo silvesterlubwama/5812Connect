@@ -79,6 +79,22 @@ export default function AdminPage({ mode = 'system' }) {
   const [docsLoading, setDocsLoading] = useState(false);
   const importFileRef = useRef(null);
 
+  // One printable sheet: everyone's name, job title and what they look after.
+  const printStaffList = async () => {
+    try {
+      const r = await api.get('/staff/directory.pdf', { responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([r.data], { type: 'application/pdf' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'staff-list.pdf';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast.success('Staff list downloaded');
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || 'Could not build the staff list');
+    }
+  };
+
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
@@ -167,7 +183,7 @@ export default function AdminPage({ mode = 'system' }) {
         // never hydrated, so it opened empty for everyone and picking one
         // replaced the real list instead of adding to it.
         department_ids: p.department_ids || [],
-        notes: p.notes || '',
+        notes: p.notes || '', responsibilities: p.responsibilities || '',
         // Flags — hydrate every toggle rendered in the "Flags" tab so their
         // Switch components reflect the real DB state and a save round-trip
         // doesn't silently overwrite fields the admin never touched.
@@ -192,6 +208,7 @@ export default function AdminPage({ mode = 'system' }) {
         role: (user.role === 'admin' || user.role === 'system_admin') ? 'Staff' : (user.role || 'Member'),
         underlying_role: user.role || '',
         status: user.status || 'active', department: user.department || '', notes: user.notes || '',
+        responsibilities: user.responsibilities || '',
         department_ids: user.department_ids || [],
         is_parent: user.is_parent || false, is_customer: user.is_customer || false, is_donor: user.is_donor || false,
         is_guest: user.is_guest || false, is_medical: user.is_medical || false, is_resident: user.is_resident || false,
@@ -321,6 +338,7 @@ export default function AdminPage({ mode = 'system' }) {
           {selectedIds.size > 0 && <Button variant="outline" onClick={() => setShowBulk(true)} className="gap-2"><UserCog size={16} /> Bulk ({selectedIds.size})</Button>}
           <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { setShowImport(true); setImportResult(null); setImportJson(''); }}><Download size={14} /> Import</Button>
           <Button size="sm" className="gap-1.5" onClick={() => { setShowCreateUser(true); setCreatedUser(null); setCreateForm({ name: '', email: '', phone: '', role: 'Staff', department: '', location_id: '', also_create_member: true, is_admin: false, will_sign_in: true }); }} data-testid="create-user-btn"><Plus size={14} /> New User</Button>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={printStaffList} data-testid="print-staff-list-btn"><Printer size={14} /> Print staff list</Button>
           <Button variant="outline" size="sm" onClick={fetchUsers}><RefreshCw size={14} /></Button>
         </div>
         )}
