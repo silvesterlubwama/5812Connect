@@ -1042,7 +1042,7 @@ export default function ProductsPage() {
   const handleSaveProduct = async (e) => {
     e.preventDefault(); setSaving(true);
     try {
-      const data = { ...productForm, price: parseFloat(productForm.price), stock: parseInt(productForm.stock), reorder_level: parseInt(productForm.reorder_level) || 5,
+      const data = { ...productForm, price: parseFloat(productForm.price), stock: parseInt(productForm.stock) || 0, reorder_level: parseInt(productForm.reorder_level) || 5,
         is_produce: !!productForm.is_produce,
         price_editable: !!productForm.price_editable,
         grows_into_product_id: productForm.is_produce ? null : (productForm.grows_into_product_id || null),

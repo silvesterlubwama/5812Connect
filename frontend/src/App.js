@@ -292,7 +292,7 @@ function App() {
                   <AppRoutes />
                 </ErrorBoundary>
                 <ConditionalSoftphone />
-                <Toaster />
+                <Toaster position="top-right" />
               </BrowserRouter>
             </VoipProvider>
           </WebSocketProvider>

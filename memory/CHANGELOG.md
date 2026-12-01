@@ -3613,3 +3613,49 @@ padded replies with files and figures nobody asked about.
   Members…" with nothing attached; "what is the capital of Kenya?" → "I don't
   have that information in our records."; "when does our vehicle insurance run
   out?" → the date, with only that certificate attached.
+
+## iter433 — 2026-12-01 — Prices set at the till, paired deployments, newest AI model
+
+**Price set at the till (only on items you mark)**
+- Product form carries its own green row, "The cashier can set this price at the
+  till" (`price_editable`), beside Sell online / Exit restricted. Off by default,
+  so nothing changes for the rest of the catalogue.
+- On the till, only those items show a price box in the cart line. The cashier can
+  take the price **down or up**; the line re-prices straight away and a note reads
+  "−15% off the UGX 30,000 list price" or "+10% on the …".
+- A cart line is keyed by product **and** its till price, so the same item sold at
+  two prices stays two lines on one receipt; re-adding at list price builds its own
+  line rather than merging.
+- Both receipts print the change as a percentage on that line: the ESC/POS thermal
+  path (`utils/tillPrinter.js`, "Discount 15% … was 30,000") and the on-screen /
+  browser receipt (`components/Receipt.jsx`, roll and A4 layouts).
+- `POST /api/sales` refuses a changed price on any product not marked editable, and
+  works the percentage out from the **catalogue/store price in the database**, never
+  from the price the till sends, so a discount cannot be made to look smaller.
+
+**Paired deployments backing each other up**
+- `routers/backup_pairs.py`: pair two deployments (different environments are fine)
+  on one shared token shown once — invite, accept, send now, list, unpair, plus the
+  partner-facing receive endpoint authenticated by the token alone (`X-Pair-Token`,
+  constant-time compare).
+- A full archive — every record and every uploaded file — travels **once a day** at
+  02:30 via the `backup-pair-push` job in `.emergent/crons.yml`; a received copy is
+  streamed straight into the database's own file store (GridFS bucket
+  `backup_pair_archives`), never onto the pod's disk, so it outlives the container
+  it landed in. The last 7 copies per pairing are kept.
+- Admin → Data & Backup shows `BackupPairsPanel`: pair, the one-time token, last sent
+  / last received with size, copies held for others, and unpair behind the app's own
+  confirmation dialog.
+- If one side dies, the admin restores the newest held copy on the other and reroutes
+  traffic. **No automatic failover** — the user had not decided on standby behaviour.
+
+**AI model** — all call sites (`chat.py`, `ai_knowledge.py`, `org_documents.py`) moved
+to the newest model per the integration playbook; verified with a live reply.
+
+**Tests** — `tests/test_iter433_till_prices_and_backup_pairs.py` 11 passed (editable
+price enforcement, server-side percentage, separate lines, full pair invite → accept →
+push → pull round trip). Frontend verified by the testing agent: iteration_272 found
+one HIGH gap (on-screen receipt missing the percentage) plus three minor notes — all
+fixed and green on the iteration_273 retest. Also fixed two long-standing niggles it
+spotted: an empty Stock field no longer 422s, and the toast stack no longer covers
+Complete Sale (toaster moved to top-right).

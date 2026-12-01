@@ -82,6 +82,15 @@ Deferred, not requested — do NOT start without the user asking:
   kiosk, venues, public bookings). Kept whole in iter316 on purpose.
 - `CalendarPage.jsx` is ~880 lines; dialogs could be extracted further.
 
+## Open from iter433
+
+- **Standby behaviour undecided.** Pairing replicates daily and a human reroutes
+  traffic. The user answered "Not sure" on what the standby should do, so no
+  automatic failover, health probe or traffic switch has been built. Ask before
+  building any.
+- A paired pair has only been exercised against a test partner in pytest; a real
+  two-environment round trip has not been run by the user yet.
+
 ## Explicit user boundaries
 
 > "Never suggest Wave H5 SDK again unless I call for it. Do not suggest

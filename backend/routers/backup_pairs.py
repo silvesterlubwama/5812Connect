@@ -12,19 +12,17 @@ all that crosses is an HTTPS POST with a file on it.
 """
 import os
 import secrets
-import tarfile
 import tempfile
-import time
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header, BackgroundTasks
 
-from deps import db, raw_db, require_admin, logger, _audit
+from deps import raw_db, require_admin, logger, _audit
 from org_context import org_bypass
 
-from .backup import _stream_tarball, _org_of, BACKUP_VERSION, BACKUPS_DIR
+from .backup import _stream_tarball, _org_of, BACKUP_VERSION
 
 router = APIRouter(prefix="/api/admin/backup-pairs", tags=["backup"])
 
@@ -32,23 +30,39 @@ router = APIRouter(prefix="/api/admin/backup-pairs", tags=["backup"])
 # pair is that each side keeps a copy independently of the other's storage. This
 # is the same persistent backups volume the Backup page already writes to
 # (appliance mounts ./data/backups), not ephemeral pod storage.
-INCOMING_DIR = os.environ.get("BACKUP_INCOMING_DIR", os.path.join(BACKUPS_DIR, "incoming"))
+GRIDFS_BUCKET = "backup_pair_archives"
 MAX_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024      # 4GB — a very large organisation
 KEEP_PER_PAIR = 7
 
 
-async def _hold_archive(file: UploadFile, path: str) -> int:
-    """Stream the partner's archive onto the backups volume, bounded."""
-    written = 0
-    with open(path, "wb") as fh:
+def _bucket():
+    from motor.motor_asyncio import AsyncIOMotorGridFSBucket
+    return AsyncIOMotorGridFSBucket(raw_db, bucket_name=GRIDFS_BUCKET)
+
+
+async def _hold_archive(file: UploadFile, name: str) -> tuple:
+    """Stream the partner's archive straight into GridFS, bounded.
+
+    Nothing touches the pod's own disk: a held copy has to outlive the container
+    it landed in, and the partner may be the only side still running.
+    """
+    stream = _bucket().open_upload_stream(name, metadata={"content_type": "application/gzip"})
+    written, first = 0, b""
+    try:
         while chunk := await file.read(1024 * 1024):
+            if not first:
+                first = chunk[:2]
+                if first != b"\x1f\x8b":
+                    raise HTTPException(status_code=400, detail="That file isn't a backup archive")
             written += len(chunk)
             if written > MAX_ARCHIVE_BYTES:
-                fh.close()
-                os.remove(path)
                 raise HTTPException(status_code=413, detail="That archive is larger than this server accepts")
-            fh.write(chunk)
-    return written
+            await stream.write(chunk)
+    except Exception:
+        await stream.abort()
+        raise
+    await stream.close()
+    return written, str(stream._id)
 
 
 def _public(pair: dict) -> dict:
@@ -193,14 +207,9 @@ async def receive_backup(
     if not pair:
         raise HTTPException(status_code=403, detail="That pairing token isn't recognised here")
 
-    os.makedirs(INCOMING_DIR, exist_ok=True)
     safe = "".join(c for c in (label or "partner") if c.isalnum() or c in "-_")[:40] or "partner"
     name = f"{safe}-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.tar.gz"
-    path = os.path.join(INCOMING_DIR, name)
-    written = await _hold_archive(file, path)
-    if not tarfile.is_tarfile(path):
-        os.remove(path)
-        raise HTTPException(status_code=400, detail="That file isn't a backup archive")
+    written, file_id = await _hold_archive(file, name)
 
     snapshot = {
         "id": f"psnap_{uuid.uuid4().hex[:10]}",
@@ -208,7 +217,7 @@ async def receive_backup(
         "organization_id": organization_id or pair["organization_id"],
         "label": safe,
         "filename": name,
-        "path": path,
+        "gridfs_id": file_id,
         "bytes": written,
         "backup_version": backup_version,
         "received_at": datetime.now(timezone.utc).isoformat(),
@@ -219,12 +228,13 @@ async def receive_backup(
             "last_receive_at": snapshot["received_at"], "last_receive_bytes": written}})
         # Keep the last few; a daily full copy fills a disk otherwise.
         old = await raw_db.backup_pair_snapshots.find(
-            {"pair_id": pair["id"]}, {"_id": 0, "id": 1, "path": 1}
+            {"pair_id": pair["id"]}, {"_id": 0, "id": 1, "gridfs_id": 1}
         ).sort("received_at", -1).to_list(200)
         for stale in old[KEEP_PER_PAIR:]:
             try:
-                os.remove(stale["path"])
-            except OSError:
+                from bson import ObjectId
+                await _bucket().delete(ObjectId(stale["gridfs_id"]))
+            except Exception:
                 pass
             await raw_db.backup_pair_snapshots.delete_one({"id": stale["id"]})
     logger.info("Backup pair %s: held %s bytes from %s", pair["id"], written, safe)
@@ -237,7 +247,7 @@ async def list_snapshots(current_user: dict = Depends(require_admin)):
     with org_bypass():
         rows = await raw_db.backup_pair_snapshots.find({}, {"_id": 0}).sort("received_at", -1).to_list(100)
     for r in rows:
-        r["on_disk"] = os.path.exists(r.get("path", ""))
+        r["on_disk"] = bool(r.get("gridfs_id"))
         r["megabytes"] = round((r.get("bytes") or 0) / (1024 * 1024), 1)
     return rows
 
@@ -260,5 +270,4 @@ async def push_all_pairs() -> dict:
         result = await push_to_partner(pair, admin)
         sent += 1 if result.get("sent") else 0
         failed += 0 if result.get("sent") else 1
-        time.sleep(0)
     return {"pairs": len(pairs), "sent": sent, "failed": failed}

@@ -2741,3 +2741,20 @@ The assistant now searches the entire application per organisation — people,
 children, cases, events, stock, sales, finance and requests — alongside filed
 paperwork and children's own documents (social work only), and a manager can
 list or de-duplicate the document shelf from the chat. Detail in CHANGELOG.md.
+
+
+## iter433 additions (2026-12-01)
+
+**Prices set at the till** — a product may be marked `price_editable`; only those
+can be re-priced at the counter, up or down. The same product at two prices stays
+two receipt lines, and each changed line prints the percentage off (or on) the
+catalogue price. The server recomputes that percentage from its own catalogue
+price and rejects changed prices on products that are not marked.
+
+**Paired deployments** — two deployments, in any environments, hold each other's
+nightly backup (all records and all uploaded files) on one shared token, sent once
+a day at 02:30. Recovery is manual: restore the newest held copy on the survivor
+and reroute traffic. Automatic failover is NOT built — standby behaviour is still
+undecided by the user.
+
+See CHANGELOG.md (iter433) for detail and ROADMAP.md for what is still open.

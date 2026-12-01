@@ -1,0 +1,27 @@
+{
+  "summary": "Frontend retest of iteration_272 items. All 4 flows PASS (and the HIGH gap is fixed). (1) On-screen receipt: the 80mm roll layout shows receipt-price-adjust-0 'Discount 20% | was 10,000' and receipt-price-adjust-1 'Mark-up 20% | was 10,000', and the unedited third line has no row. The A4 table layout shows receipt-a4-price-adjust-0 'Discount 25% · was 10,000' and -1 'Mark-up 30% · was 10,000'. Nothing broke on either layout. The print iframe copies the innerHTML of .receipt-content, which holds these rows, and its print CSS styles .item-sum and table, so Print gets them too. I checked this in the code; the hidden-iframe print was not captured in the browser. In the DB the sales have list_price=10000 taken from the server and price_adjust_pct of -20/20/0 and -25/30. (2) Product form: product-price-editable-row has the same parent as product-sell-online-row and comes right before it, outside the produce block. It saved on a product that is not produce (is_produce=false, price_editable=true) and showed ticked when reopened. (3) Till: the cart price input shows. 8000 gives the note '−20% off the UGX 10,000 list price' in emerald, 12000 gives '+20% on the UGX 10,000 list price' in amber. Adding the product again after a reprice opens a new @10000 line, ending with 3 separate lines @8000, @12000 and @10000. (4) Backup pairs: pairing with a dummy https URL showed pair-token-issued. Unpair opens the AlertDialog pair-remove-confirm, not a native confirm, and no native dialog fired. 'Keep it' keeps both the row and the token box. pair-remove-confirm-btn removes the row and the token box, and the row stays gone after a reload. No console errors in any run.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ProductsPage product form", "issue": "Leaving Stock empty on a new product sends stock: NaN (parseInt('')), so the API returns 422 and the user sees the raw toast 'Failed to save: body.stock: Input should be a valid integer'. This was there before this change. Default it to 0 or validate it with a friendly message.", "selector": "[data-testid='product-stock-input']", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "POS cart (1920x1080)", "issues": ["The Sonner toast stack ('Added X' after each tap) sits on top of the Complete Sale button (checkout-btn) and catches its clicks for several seconds. A cashier tapping quickly can miss checkout. This was there before this change. Consider moving the toaster to top-right or bottom-left on the till, or making it shorter."]}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Optional/LOW: default an empty product stock to 0, or show a friendly validation message",
+    "Optional/LOW: move the POS toaster so it does not cover checkout-btn"
+  ],
+  "critical_code_review_comments": [
+    "In setTillPrice, repricing a line to the same price as another line merges the two lines (the twin logic at about line 490). That fits the 'differing prices = separate lines' rule, but it is worth knowing."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend only)", "frontend": "100% (4/4 flows)"},
+  "seed_data_creation": "I created product 'TEST_Editable Beans' (prod_0326f954) and deleted it after the run. Sales INV-20261201-0010 and INV-20261201-0011 were voided with POST /api/sales/{id}/undo as admin, which restores stock and reverses the money; the voided records stay for the audit trail. Pair pair_1da084218b ('TEST_Partner T1') was removed through the UI.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login: input[placeholder*='Email, phone'], then wait for **/dashboard**. Till is at /5812global/sales and the product card is product-card-{id}. Cart keys look like {productId}@{price}; the price input commits on Enter. Toasts cover checkout-btn, so click it with locator.dispatch_event('click'), because force=True clicks land on the toast. The Cash dialog is change-calculator: click Exact, then accept-cash-btn. Pick the receipt paper with receipt-paper-size-pre (options '80mm thermal' and 'A4'). Admin pairs: /5812global/admin, then sysconsole-tab-data. A new product needs stock filled in or it fails with 422."
+}

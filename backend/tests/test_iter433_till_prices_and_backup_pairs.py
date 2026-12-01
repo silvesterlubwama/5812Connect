@@ -158,11 +158,15 @@ def test_a_partners_copy_is_accepted_and_held(shop):
     assert out["held"] is True and out["bytes"] > 0
     held = [s for s in _run(bp.list_snapshots(ADMIN)) if s["label"] == f"zt{TAG}-a"]
     assert held and held[0]["on_disk"] is True
-    assert os.path.exists(held[0]["path"])
+    # The copy lives in the database's own file store, not on the pod's disk, so
+    # it is still there after the container it landed in is gone.
+    from bson import ObjectId
     with org_bypass():
+        stored = _run(raw_db[f"{bp.GRIDFS_BUCKET}.files"].find_one({"_id": ObjectId(held[0]["gridfs_id"])}))
+        assert stored and stored["length"] == out["bytes"]
         after = _run(raw_db.backup_pairs.find_one({"id": pair["id"]}, {"_id": 0}))
     assert after["last_receive_at"]
-    os.remove(held[0]["path"])
+    _run(bp._bucket().delete(ObjectId(held[0]["gridfs_id"])))
 
 
 def test_a_stranger_cannot_dump_files_on_the_standby(shop):
