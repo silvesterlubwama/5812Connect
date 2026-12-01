@@ -1,6 +1,7 @@
 # iter434: weighed goods at the till, the price change log, the staff list, and
 # the standby that only shouts.
 import asyncio
+import io
 import sys
 import uuid
 from unittest.mock import AsyncMock, patch
@@ -300,3 +301,83 @@ def test_a_payslip_prints_an_employee_copy_and_a_signable_office_copy():
     finally:
         with org_bypass():
             _run(raw_db.hr_payslips.delete_many({"id": slip["id"]}))
+
+
+# ---- the month's slips in one print run, and the signed copies back ------
+
+def _slip_doc(name: str, period: str = "2026-11") -> dict:
+    return {
+        "id": f"ps_zt_{TAG}_{name[:3].lower()}", "staff_name": name, "period": period,
+        "status": "paid", "currency": "UGX", "gross_salary": 500000, "allowances": 0,
+        "deductions": 0, "net_salary": 500000, "organization_id": GLOBAL_ORG,
+        "location_id": CAMPUS, "line_items": [{"description": "Basic pay", "amount": 500000}],
+    }
+
+
+@pytest.fixture
+def two_slips():
+    from routers import hr as hr_router
+    docs = [_slip_doc("Esther Nakato"), _slip_doc("Grace Akello")]
+    with org_bypass():
+        _run(raw_db.hr_payslips.insert_many([dict(d) for d in docs]))
+    yield hr_router, docs
+    with org_bypass():
+        _run(raw_db.hr_payslips.delete_many({"id": {"$in": [d["id"] for d in docs]}}))
+
+
+def test_one_button_prints_the_whole_month_two_pages_a_person(two_slips):
+    import io
+
+    from pypdf import PdfReader
+
+    hr_router, docs = two_slips
+    res = _run(hr_router.print_payslips_pdf(period="2026-11", location_id=CAMPUS, current_user=ADMIN))
+    reader = PdfReader(io.BytesIO(res.body))
+    assert len(reader.pages) == 4, "two people, two pages each"
+    assert res.headers["X-Slips-Printed"] == "2"
+    # Alphabetical, so one person's pair is never split across another's.
+    assert "Esther" in reader.pages[0].extract_text()
+    assert "Esther" in reader.pages[1].extract_text()
+    assert "Grace" in reader.pages[2].extract_text()
+    assert "OFFICE COPY" in reader.pages[3].extract_text().upper()
+
+
+def test_printing_a_month_with_nothing_in_it_says_so(two_slips):
+    hr_router, _ = two_slips
+    with pytest.raises(Exception) as err:
+        _run(hr_router.print_payslips_pdf(period="1999-01", location_id=CAMPUS, current_user=ADMIN))
+    assert "No payslips" in str(err.value)
+
+
+def test_a_signed_copy_goes_back_on_the_slip_and_can_come_off_again(two_slips):
+    from fastapi import UploadFile
+
+    hr_router, docs = two_slips
+    slip_id = docs[0]["id"]
+    from starlette.datastructures import Headers
+    scan = UploadFile(filename="signed.pdf", file=io.BytesIO(b"%PDF-1.4 signed by hand"),
+                      headers=Headers({"content-type": "application/pdf"}))
+    out = _run(hr_router.upload_signed_payslip(slip_id, file=scan, current_user=MANAGER))
+    entry = out["signed_copy"]
+    assert entry["url"] and entry["bytes"] > 0
+    assert entry["uploaded_by_name"] == "Grace"
+    with org_bypass():
+        after = _run(raw_db.hr_payslips.find_one({"id": slip_id}, {"_id": 0, "signed_copy": 1, "signed_at": 1}))
+    assert len(after["signed_copy"]) == 1 and after["signed_at"]
+
+    _run(hr_router.remove_signed_payslip(slip_id, entry["id"], MANAGER))
+    with org_bypass():
+        cleared = _run(raw_db.hr_payslips.find_one({"id": slip_id}, {"_id": 0, "signed_copy": 1, "signed_at": 1}))
+    assert cleared.get("signed_copy") == [] and not cleared.get("signed_at")
+
+
+def test_only_a_pdf_or_a_photo_can_be_filed_as_the_signed_copy(two_slips):
+    from fastapi import UploadFile
+
+    hr_router, docs = two_slips
+    from starlette.datastructures import Headers
+    bad = UploadFile(filename="notes.txt", file=io.BytesIO(b"not a scan"),
+                     headers=Headers({"content-type": "text/plain"}))
+    with pytest.raises(Exception) as err:
+        _run(hr_router.upload_signed_payslip(docs[0]["id"], file=bad, current_user=MANAGER))
+    assert "PDF or a photo" in str(err.value)

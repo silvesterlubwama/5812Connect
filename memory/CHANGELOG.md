@@ -3726,3 +3726,30 @@ guest records back in iter299).
   that 404s, and the render runs off the event loop like the other PDFs.
 - Test: `test_a_payslip_prints_an_employee_copy_and_a_signable_office_copy` in
   tests/test_iter434_weighed_prices_log_staff_list.py — 16 passed in that file.
+
+## iter436 — 2026-12-01 — Printing the month's slips, and filing the signed ones back
+
+**Bulk slip printing**
+- "Print all" next to CSV/ZIP on HR → Payslips: `GET /api/hr/payslips/print.pdf`
+  merges every slip for the chosen month into one document, alphabetical, two pages
+  per person, and the browser's printer dialog opens straight away in a hidden frame
+  — no download to find, no tab to close. The toast reports how many slips went and
+  names any that would not render.
+- Slips render four at a time (a 280-slip run went from 54s to a few seconds), and a
+  run with no month picked stops with "there are N payslips in all — pick a month".
+- The month picker now also matches weekly period labels that start inside that
+  month, for Print all and for the existing CSV and ZIP exports, which until now
+  came back empty for a month whose slips were weekly.
+
+**Signed copies back on file**
+- `POST /api/hr/payslips/{id}/signed-copy` takes the scan or photo of the signed
+  office copy (PDF, JPG, PNG, WEBP, HEIC up to 20MB) into Emergent object storage,
+  and `DELETE .../signed-copy/{scan_id}` takes one off again. Several pages can sit
+  on one slip.
+- Each payslip row shows "Signed copy" to upload, and once filed a green
+  "Signed" link that opens the scan, plus "Add page" for a second sheet. Every
+  upload and removal is audited.
+
+**Tests** — 19 passed in tests/test_iter434_weighed_prices_log_staff_list.py
+(print run page order and headers, empty month, upload → file → remove round trip,
+and only-a-scan validation), verified live against the preview API too.

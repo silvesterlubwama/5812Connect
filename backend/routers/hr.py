@@ -1,10 +1,12 @@
 """HR Module: contracts, salaries, payslips, document requests, per-campus settings"""
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from deps import db, get_current_user, require_staff, require_manager, require_director, require_admin, _audit, logger, get_campus_filter, get_role_level, require_hr_view, can_view_pay, require_pay_view
 from datetime import datetime, timezone, date as dt_date, timedelta as td
 from typing import Optional, List, Tuple
 import asyncio
 import calendar
+import io
+import re
 import uuid
 
 from routers.stock_lifecycle import (
@@ -4393,7 +4395,7 @@ async def export_payslips_csv(
     import io
     q: dict = {}
     if period:
-        q["period"] = period
+        q["period"] = _period_query(period)
     if location_id:
         q["location_id"] = location_id
     docs = await db.hr_payslips.find(q, {"_id": 0}).sort([("period", -1), ("staff_name", 1)]).to_list(2000)
@@ -4431,7 +4433,7 @@ async def export_payslips_zip(
     import zipfile
     q: dict = {}
     if period:
-        q["period"] = period
+        q["period"] = _period_query(period)
     if location_id:
         q["location_id"] = location_id
     docs = await db.hr_payslips.find(q, {"_id": 0, "id": 1, "staff_name": 1, "period": 1}).to_list(2000)
@@ -4456,6 +4458,141 @@ async def export_payslips_zip(
     )
 
 
+@router.get("/payslips/print.pdf")
+async def print_payslips_pdf(
+    period: Optional[str] = None,
+    location_id: Optional[str] = None,
+    unsigned_only: bool = False,
+    current_user: dict = Depends(require_director),
+):
+    """Every slip for the month as one PDF, ready to go straight to the printer.
+
+    Two pages per person in staff-name order, so the stack comes off the office
+    printer already paired — the employee copy on top of the one they sign.
+    """
+    from fastapi.responses import Response
+    from pypdf import PdfWriter
+
+    q: dict = {}
+    if period:
+        # HR picks a month, but a slip's period may be a weekly label like
+        # "2026-11-24_2026-12-07 (W48-W49)". A month picks up everything that
+        # starts inside it.
+        q["period"] = _period_query(period)
+    if location_id:
+        q["location_id"] = location_id
+    elif (scope := _hr_scope(current_user)):
+        q.update(scope)
+    if unsigned_only:
+        q["signed_copy"] = {"$in": [None, []]}
+    docs = await db.hr_payslips.find(q, {"_id": 0, "id": 1, "staff_name": 1}).sort("staff_name", 1).to_list(500)
+    if not docs:
+        raise HTTPException(status_code=404, detail="No payslips to print for that month")
+    if not period and len(docs) > 60:
+        raise HTTPException(
+            status_code=400,
+            detail=f"There are {len(docs)} payslips in all — pick a month before printing")
+
+    # Four at a time: a slip takes a couple of hundred milliseconds to render and
+    # a whole campus in series was taking the best part of a minute.
+    gate = asyncio.Semaphore(4)
+
+    async def _one(d: dict):
+        async with gate:
+            try:
+                return d, await _generate_payslip_pdf_bytes(d["id"])
+            except Exception as e:
+                logger.warning(f"Payslip {d.get('id')} left out of the print run: {e}")
+                return d, None
+
+    rendered = await asyncio.gather(*[_one(d) for d in docs])
+    writer = PdfWriter()
+    skipped = []
+    for d, pdf_bytes in rendered:
+        if pdf_bytes is None:
+            skipped.append(d.get("staff_name") or d["id"])
+            continue
+        writer.append(io.BytesIO(pdf_bytes))
+    if len(skipped) == len(docs):
+        raise HTTPException(status_code=500, detail="None of the payslips would render")
+    out = io.BytesIO()
+    writer.write(out)
+    await _audit(current_user["id"], "print", "payslip_batch", period or "all",
+                 {"slips": len(docs) - len(skipped), "skipped": skipped})
+    return Response(
+        content=out.getvalue(),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="payslips_{period or "all"}.pdf"',
+            "X-Slips-Printed": str(len(docs) - len(skipped)),
+            "X-Slips-Skipped": ",".join(skipped)[:200],
+            "Access-Control-Expose-Headers": "X-Slips-Printed, X-Slips-Skipped",
+        },
+    )
+
+
+@router.post("/payslips/{payslip_id}/signed-copy")
+async def upload_signed_payslip(
+    payslip_id: str,
+    file: UploadFile = File(...),
+    current_user: dict = Depends(require_hr_view),
+):
+    """Put the scan of the signed office copy back on the payslip.
+
+    Several scans can sit on one slip — a phone photo per page is as common as a
+    single PDF — and the newest one is what the file shows as complete.
+    """
+    p = await db.hr_payslips.find_one({"id": payslip_id}, {"_id": 0, "id": 1, "staff_name": 1, "period": 1})
+    if not p:
+        raise HTTPException(status_code=404, detail="Payslip not found")
+    allowed = {"application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic"}
+    if (file.content_type or "") not in allowed:
+        raise HTTPException(status_code=400, detail="Scan it as a PDF or a photo (JPG, PNG, WEBP or HEIC)")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="That file came through empty")
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="That scan is over 20MB — scan it again at a lower quality")
+
+    ext = (file.filename or "scan").rsplit(".", 1)[-1][:6].lower() or "pdf"
+    from upload_helper import save_upload
+    url = await save_upload(f"payslip-signed/{payslip_id}", f"{uuid.uuid4().hex[:10]}.{ext}",
+                            data, file.content_type or "application/octet-stream")
+
+    entry = {
+        "id": f"psc_{uuid.uuid4().hex[:10]}",
+        "url": url,
+        "filename": file.filename or f"signed.{ext}",
+        "content_type": file.content_type,
+        "bytes": len(data),
+        "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "uploaded_by": current_user["id"],
+        "uploaded_by_name": current_user.get("name", ""),
+    }
+    await db.hr_payslips.update_one(
+        {"id": payslip_id},
+        {"$push": {"signed_copy": entry},
+         "$set": {"signed_at": entry["uploaded_at"], "signed_by_name": entry["uploaded_by_name"]}},
+    )
+    await _audit(current_user["id"], "upload", "payslip_signed_copy", payslip_id,
+                 {"staff": p.get("staff_name"), "period": p.get("period")})
+    return {"signed_copy": entry}
+
+
+@router.delete("/payslips/{payslip_id}/signed-copy/{scan_id}")
+async def remove_signed_payslip(payslip_id: str, scan_id: str,
+                                current_user: dict = Depends(require_hr_view)):
+    """Take a scan off again — wrong slip, wrong page, unreadable."""
+    res = await db.hr_payslips.update_one({"id": payslip_id}, {"$pull": {"signed_copy": {"id": scan_id}}})
+    if not res.matched_count:
+        raise HTTPException(status_code=404, detail="Payslip not found")
+    remaining = await db.hr_payslips.find_one({"id": payslip_id}, {"_id": 0, "signed_copy": 1})
+    if not (remaining.get("signed_copy") or []):
+        await db.hr_payslips.update_one({"id": payslip_id}, {"$unset": {"signed_at": "", "signed_by_name": ""}})
+    await _audit(current_user["id"], "delete", "payslip_signed_copy", payslip_id, {"scan": scan_id})
+    return {"removed": scan_id}
+
+
 @router.get("/payslips/{payslip_id}/mine")
 async def get_my_payslip(payslip_id: str, current_user: dict = Depends(get_current_user)):
     """Staff can fetch only their own payslip."""
@@ -4467,6 +4604,14 @@ async def get_my_payslip(payslip_id: str, current_user: dict = Depends(get_curre
 
 
 # ========== PAYSLIP PDF EXPORT ==========
+
+def _period_query(period: str):
+    """A month from the picker also matches weekly period labels inside it."""
+    import re as _re
+    if _re.fullmatch(r"\d{4}-\d{2}", period or ""):
+        return {"$regex": f"^{_re.escape(period)}"}
+    return period
+
 
 async def _generate_payslip_pdf_bytes(payslip_id: str, fx: dict = None) -> bytes:
     """Render a payslip to PDF bytes.  Used by both the per-payslip endpoint

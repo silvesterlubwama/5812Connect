@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import AdminPage from './AdminPage';
-import { Users, DollarSign, FileText, Clock, Plus, Trash2, Send, CheckCircle, CheckCircle2, XCircle, Download, RefreshCw, Settings, Pencil, History, Wrench, FileDown, CalendarDays, Eye, EyeOff } from 'lucide-react';
+import { Users, DollarSign, FileText, Clock, Plus, Trash2, Send, CheckCircle, CheckCircle2, XCircle, Download, RefreshCw, Settings, Pencil, History, Wrench, FileDown, CalendarDays, Eye, EyeOff, Printer } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -18,6 +18,7 @@ import { HolidayPolicyPanel } from '../components/HolidayPolicyPanel';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '../components/ui/dialog';
 import { Switch } from '../components/ui/switch';
 import api from '../services/api';
+import { PayslipSignedCopy } from '../components/hr/PayslipSignedCopy';
 import { adminApi, locationsApi, departmentsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'sonner';
@@ -647,6 +648,35 @@ export default function HRPage() {
                   toast.success('ZIP downloaded');
                 } catch (e) { toast.error('Export failed'); }
               }}><Download size={14} /> ZIP</Button>
+              <Button size="sm" className="gap-1.5 h-8" data-testid="print-payslips-btn" onClick={async () => {
+                const t = toast.loading('Building the print run…');
+                try {
+                  const url = `${process.env.REACT_APP_BACKEND_URL}/api/hr/payslips/print.pdf?period=${encodeURIComponent(bulkExportPeriod)}`;
+                  const r = await fetch(url, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });
+                  if (!r.ok) {
+                    toast.dismiss(t);
+                    toast.error(r.status === 404 ? 'No payslips for that month' : 'Could not build the print run');
+                    return;
+                  }
+                  const printed = r.headers.get('X-Slips-Printed');
+                  const skipped = r.headers.get('X-Slips-Skipped');
+                  const blobUrl = URL.createObjectURL(await r.blob());
+                  // A hidden frame puts the printer dialog straight in front of
+                  // HR — no download, no second tab to find and close.
+                  const frame = document.createElement('iframe');
+                  frame.style.display = 'none';
+                  frame.src = blobUrl;
+                  frame.onload = () => {
+                    frame.contentWindow.focus();
+                    frame.contentWindow.print();
+                    setTimeout(() => { URL.revokeObjectURL(blobUrl); frame.remove(); }, 60000);
+                  };
+                  document.body.appendChild(frame);
+                  toast.dismiss(t);
+                  toast.success(`${printed || ''} slip${printed === '1' ? '' : 's'} sent to the printer — two pages each`);
+                  if (skipped) toast.warning(`Left out: ${skipped}`);
+                } catch { toast.dismiss(t); toast.error('Could not build the print run'); }
+              }}><Printer size={14} /> Print all</Button>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               {['admin', 'system_admin', 'Executive Director'].includes(user?.role) && (
@@ -745,6 +775,7 @@ export default function HRPage() {
                           link.click();
                         } catch { toast.error('PDF failed'); }
                       }}><Download size={12} /></Button>
+                      <PayslipSignedCopy payslip={p} onChange={next => setPayslips(prev => prev.map(x => x.id === next.id ? next : x))} />
                       <Button size="sm" variant="outline" className="h-7 text-xs gap-1" data-testid={`payslip-edit-${p.id}`} onClick={() => {
                         setEditingPayslip(p);
                         setEditPayslipForm({
