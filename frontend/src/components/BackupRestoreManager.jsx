@@ -10,7 +10,7 @@
  *   • Dry-run option parses + reports counts without writing anything.
  */
 import React, { useEffect, useState } from 'react';
-import { Download, Upload, Database, Clock, Eye, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Download, Upload, Database, Clock, Eye, AlertTriangle, CheckCircle2, Copy } from 'lucide-react';
 import api from '../services/api';
 import { Card, CardContent } from './ui/card';
 import { Button } from './ui/button';
@@ -37,6 +37,9 @@ export default function BackupRestoreManager() {
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importFile, setImportFile] = useState(null);
+  const [repairPassword, setRepairPassword] = useState('');
+  const [repairReport, setRepairReport] = useState(null);
+  const [repairing, setRepairing] = useState(false);
   const [importMode, setImportMode] = useState('merge');
   const [importPassword, setImportPassword] = useState('');
   const [dryRun, setDryRun] = useState(true);
@@ -124,6 +127,26 @@ export default function BackupRestoreManager() {
     } catch (e) {
       toast.error(e.response?.data?.detail || 'Snapshot download failed');
     }
+  };
+
+  const runRepair = async (dryRun) => {
+    setRepairing(true);
+    try {
+      const fd = new FormData();
+      fd.append('dry_run', dryRun ? 'true' : 'false');
+      fd.append('admin_password', repairPassword);
+      const r = await api.post('/admin/backup/repair-duplicates', fd,
+        { headers: { 'Content-Type': 'multipart/form-data' } });
+      setRepairReport(r.data);
+      if (!dryRun) {
+        toast.success(`Removed ${r.data.removed} extra cop${r.data.removed === 1 ? 'y' : 'ies'}`);
+        setRepairPassword('');
+      } else if (r.data.removed === 0) {
+        toast.success('Nothing duplicated');
+      }
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || 'Could not check for duplicates');
+    } finally { setRepairing(false); }
   };
 
   return (
@@ -261,6 +284,53 @@ export default function BackupRestoreManager() {
                       {report.errors.length > 30 && <li>· …and {report.errors.length - 30} more</li>}
                     </ul>
                   </details>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* TIDY UP DUPLICATES LEFT BY AN OLDER RESTORE */}
+          <section className="space-y-2 mt-4 p-3 rounded-lg border" data-testid="backup-repair-section">
+            <h3 className="text-sm font-semibold flex items-center gap-2">
+              <Copy size={14} className="text-amber-600" /> Extra copies from older restores
+            </h3>
+            <p className="text-[11px] text-muted-foreground">
+              Restores before this version made a fresh copy of anything without an id of its own —
+              your settings, each shop's till settings, each person's preferences. Check first; the
+              newest of each is kept and the older copies go.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input type="password" className="h-8 text-xs max-w-[220px]" placeholder="Your password"
+                value={repairPassword} onChange={e => setRepairPassword(e.target.value)}
+                data-testid="backup-repair-password" />
+              <Button size="sm" variant="outline" className="h-8 text-xs" disabled={repairing || !repairPassword}
+                onClick={() => runRepair(true)} data-testid="backup-repair-check">
+                {repairing ? 'Checking…' : 'Check'}
+              </Button>
+              {repairReport?.dry_run && repairReport.removed > 0 && (
+                <Button size="sm" variant="destructive" className="h-8 text-xs" disabled={repairing}
+                  onClick={() => runRepair(false)} data-testid="backup-repair-apply">
+                  Remove {repairReport.removed} extra cop{repairReport.removed === 1 ? 'y' : 'ies'}
+                </Button>
+              )}
+            </div>
+            {repairReport && (
+              <div className="text-[11px] rounded border p-2 bg-muted/30" data-testid="backup-repair-report">
+                {repairReport.removed === 0 ? (
+                  <p className="text-emerald-700 dark:text-emerald-300">Nothing duplicated — this one is clean.</p>
+                ) : (
+                  <>
+                    <p className="font-medium mb-1">
+                      {repairReport.dry_run ? 'Would remove' : 'Removed'} {repairReport.removed} extra cop
+                      {repairReport.removed === 1 ? 'y' : 'ies'} across {Object.keys(repairReport.collections).length} place
+                      {Object.keys(repairReport.collections).length === 1 ? '' : 's'}
+                    </p>
+                    <ul className="space-y-0.5 text-muted-foreground">
+                      {Object.entries(repairReport.collections).map(([name, v]) => (
+                        <li key={name}>· {name.replace(/_/g, ' ')}: {v.extra_copies} extra</li>
+                      ))}
+                    </ul>
+                  </>
                 )}
               </div>
             )}

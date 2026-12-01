@@ -3753,3 +3753,41 @@ guest records back in iter299).
 **Tests** — 19 passed in tests/test_iter434_weighed_prices_log_staff_list.py
 (print run page order and headers, empty month, upload → file → remove round trip,
 and only-a-scan validation), verified live against the preview API too.
+
+## iter437 — 2026-12-01 — Restores stop duplicating data, and deduction order
+
+**Why everything doubled up**
+- Diagnosed from the data: rows that carry no id of their own — the organisation's
+  settings, each shop's till settings, each person's preferences, GDPR and HR
+  settings — were inserted fresh on every restore instead of overwriting, so a
+  server restored a few times held several copies and the app read whichever one it
+  found first. Receipt counters were worse: they are identified only by their
+  internal `_id`, which an archive cannot carry, so each restore made new ones.
+
+**The fix (routers/backup.py)**
+- Restores now match on a natural key per collection (`_key`, `user_id`,
+  `location_id`, `extension`) and, for anything else without an id, on the row's own
+  contents — so the same archive restored twice updates instead of duplicating.
+- Receipt counters, sessions, login attempts, password resets, WebAuthn challenges,
+  editor logins, scheduler bookkeeping and the translation cache are no longer put
+  in an archive at all. Restoring an old counter would have reissued receipt numbers
+  that already exist.
+- **Repair for servers that already doubled up**: Admin → Data & Backup → "Extra
+  copies from older restores". Check first (reports every extra copy, touches
+  nothing), then remove — the newest of each is kept. Needs the admin password and
+  is audited. On this preview database it found and cleared 190 extra copies across
+  settings, extensions, sales and deleted items.
+
+**Payroll: what a deduction is worked out on**
+- Each statutory line now has "Worked out on": **Full gross pay** (unchanged
+  default) or **Pay left after the lines above** — for a SACCO, savings scheme or
+  loan that comes off pay once PAYE and NSSF have gone.
+- Arrows on each line set the order deductions come off in, stored as `order` and
+  honoured by the payroll engine. Fixed amounts are unaffected by the base; an
+  allowance above a line never shrinks its base; the payslip line says "on pay after
+  earlier deductions".
+
+**Tests** — tests/test_iter437_restore_does_not_duplicate.py (6) and
+tests/test_iter437_deduction_order_and_base.py (6) all pass, plus the existing
+statutory payroll suites (28). UI verified: the new base selector, the ordering
+arrows and the repair panel.

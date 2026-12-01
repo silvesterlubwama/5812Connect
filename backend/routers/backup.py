@@ -27,6 +27,7 @@ import asyncio
 import io
 import os
 import re
+import hashlib
 import json
 import mimetypes
 import tarfile
@@ -54,7 +55,47 @@ _NEVER_BACKUP = {
     "notifications",           # transient inbox state
     "security_pair_attempts",  # rate-limit log — recreated naturally
     "fingerprint_data",        # device-bound biometric blobs
+    "login_attempts",          # rate-limit log
+    "password_resets",         # one-time tokens
+    "webauthn_challenges",     # one-time challenges
+    "shipment_editor_logins",  # short-lived editor sessions
+    "cron_runs",               # scheduler bookkeeping
+    "translation_cache",       # rebuilt on demand
+    # Counters are identified only by their _id (e.g. the receipt series). An
+    # archive cannot carry that, and restoring an older count would reissue
+    # receipt numbers that already exist, so the live counters are left alone.
+    "counters",
 }
+
+# Rows that carry no "id" of their own: one settings document per organisation,
+# per user or per shop. Without a key to match on, every restore inserted
+# another copy and the app then read whichever one it found first.
+_NATURAL_KEYS = {
+    "global_settings": ("_key",),
+    "app_settings": ("user_id",),
+    "store_settings": ("location_id",),
+    "hr_settings": ("location_id",),
+    "calendar_prefs": ("user_id",),
+    "extensions": ("extension",),
+    "gdpr_settings": (),           # one per organisation
+    "payroll_settings": ("location_id",),
+}
+
+
+def _restore_match(cname: str, doc: dict, org_id: str) -> dict:
+    """What this row should overwrite, rather than sit beside."""
+    if doc.get("id"):
+        return {"id": doc["id"], ORG_FIELD: org_id}
+    if cname in _NATURAL_KEYS:
+        match = {f: doc.get(f) for f in _NATURAL_KEYS[cname] if doc.get(f) is not None}
+        return {**match, ORG_FIELD: org_id}
+    # Anything else: the row's own contents. The same archive restored twice
+    # then updates the same row instead of making another copy.
+    body = {k: v for k, v in doc.items() if k not in {"_id", "_import_fingerprint", ORG_FIELD}}
+    doc["_import_fingerprint"] = hashlib.sha1(
+        json.dumps(body, sort_keys=True, default=str).encode()
+    ).hexdigest()
+    return {"_import_fingerprint": doc["_import_fingerprint"], ORG_FIELD: org_id}
 # Collections we OFFER as opt-out (operator can untick before exporting).
 _AUDIT_COLLECTIONS = {"audits", "audit_log", "task_overdue_emails", "checkin_logs"}
 
@@ -466,17 +507,13 @@ async def import_backup(
                                     )
                                     stats["updated"] += 1
                                     continue
-                            if "id" in doc:
-                                res = await raw_db[cname].update_one(
-                                    {"id": doc["id"], ORG_FIELD: org_id}, {"$set": doc}, upsert=True
-                                )
-                                if res.upserted_id is not None:
-                                    stats["inserted"] += 1
-                                else:
-                                    stats["updated"] += 1
-                            else:
-                                await raw_db[cname].insert_one(doc)
+                            res = await raw_db[cname].update_one(
+                                _restore_match(cname, doc, org_id), {"$set": doc}, upsert=True
+                            )
+                            if res.upserted_id is not None:
                                 stats["inserted"] += 1
+                            else:
+                                stats["updated"] += 1
                     except Exception as e:
                         stats["errors"] += 1
                         report["errors"].append(f"{cname}: write: {str(e)[:200]}")
@@ -595,3 +632,63 @@ async def download_snapshot(filename: str, current_user: dict = Depends(require_
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )
+
+
+@router.post("/repair-duplicates")
+async def repair_duplicates(
+    dry_run: bool = Form(True),
+    admin_password: str = Form(...),
+    current_user: dict = Depends(require_admin),
+):
+    """Clear out copies an older restore left behind.
+
+    Earlier versions inserted a fresh row for anything that had no id of its own
+    — the organisation's settings, each shop's till settings, each person's
+    preferences — so a server that had been restored a few times ended up with
+    several copies and the app read whichever it found first. This keeps the
+    newest of each and removes the rest. Run it with `dry_run` first: it reports
+    exactly what it would remove without touching anything.
+    """
+    org_id = _org_of(current_user)
+    with org_bypass():
+        full_user = await raw_db.users.find_one({"id": current_user["id"]}, {"_id": 0})
+    if not full_user or not verify_password(admin_password, full_user.get("password_hash") or ""):
+        raise HTTPException(status_code=401, detail="Admin password incorrect")
+
+    def _when(doc: dict) -> str:
+        return str(doc.get("updated_at") or doc.get("created_at") or "")
+
+    report: dict = {"dry_run": dry_run, "collections": {}, "removed": 0, "kept": 0}
+    for cname in await _backup_collection_names():
+        groups: dict = {}
+        with org_bypass():
+            cursor = raw_db[cname].find({ORG_FIELD: org_id})
+            async for doc in cursor:
+                if doc.get("id"):
+                    key = ("id", doc["id"])
+                elif cname in _NATURAL_KEYS:
+                    key = (cname, tuple(doc.get(f) for f in _NATURAL_KEYS[cname]))
+                else:
+                    continue  # no safe way to tell two of these apart — leave them
+                groups.setdefault(key, []).append(doc)
+        doomed = []
+        for rows in groups.values():
+            if len(rows) < 2:
+                continue
+            rows.sort(key=_when)
+            doomed.extend(r["_id"] for r in rows[:-1])   # keep the newest
+        if not doomed:
+            continue
+        report["collections"][cname] = {"extra_copies": len(doomed),
+                                        "groups": sum(1 for r in groups.values() if len(r) > 1)}
+        report["removed"] += len(doomed)
+        if not dry_run:
+            with org_bypass():
+                await raw_db[cname].delete_many({"_id": {"$in": doomed}, ORG_FIELD: org_id})
+    report["kept"] = sum(v["groups"] for v in report["collections"].values())
+    await _audit(current_user["id"], "repair_duplicates", "system", org_id,
+                 {"dry_run": dry_run, "removed": report["removed"],
+                  "collections": list(report["collections"])})
+    logger.info("repair-duplicates for %s: %s rows%s", org_id, report["removed"],
+                " (dry run)" if dry_run else " removed")
+    return report

@@ -3,7 +3,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Plus, Trash2, Layers } from 'lucide-react';
+import { Plus, Trash2, Layers, ArrowUp, ArrowDown } from 'lucide-react';
 
 // Campus-wide statutory lines. These apply to EVERY payslip in the campus;
 // an employee can override the rate or opt out on their own pay settings.
@@ -11,7 +11,16 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 export const ComplianceLinesEditor = ({ lines = [], onChange }) => {
   const patch = (i, next) => onChange(lines.map((l, j) => (j === i ? { ...l, ...next } : l)));
-  const remove = (i) => onChange(lines.filter((_, j) => j !== i));
+  const remove = (i) => onChange(renumber(lines.filter((_, j) => j !== i)));
+  // Payroll reads `order`, so the arrows have to write it, not just reshuffle the list.
+  const renumber = (rows) => rows.map((l, j) => ({ ...l, order: j }));
+  const move = (i, by) => {
+    const next = [...lines];
+    const target = i + by;
+    if (target < 0 || target >= next.length) return;
+    [next[i], next[target]] = [next[target], next[i]];
+    onChange(renumber(next));
+  };
 
   const addBand = (i) => patch(i, { bands: [...(lines[i].bands || []), { up_to: null, rate: 0, amount: 0 }] });
   const patchBand = (i, bi, next) => patch(i, {
@@ -43,6 +52,14 @@ export const ComplianceLinesEditor = ({ lines = [], onChange }) => {
                   <SelectItem value="employer_contribution">Employer contribution</SelectItem>
                 </SelectContent>
               </Select>
+              <div className="flex flex-col gap-0.5 mt-0.5">
+                <button type="button" className="text-muted-foreground hover:text-foreground disabled:opacity-30"
+                  title="Take this off earlier" disabled={i === 0} onClick={() => move(i, -1)}
+                  data-testid={`compliance-up-${i}`}><ArrowUp size={12} /></button>
+                <button type="button" className="text-muted-foreground hover:text-foreground disabled:opacity-30"
+                  title="Take this off later" disabled={i === lines.length - 1} onClick={() => move(i, 1)}
+                  data-testid={`compliance-down-${i}`}><ArrowDown size={12} /></button>
+              </div>
               <button type="button" className="text-destructive mt-1.5" onClick={() => remove(i)} data-testid={`compliance-remove-${i}`}>
                 <Trash2 size={13} />
               </button>
@@ -59,8 +76,26 @@ export const ComplianceLinesEditor = ({ lines = [], onChange }) => {
               <label className="flex items-center gap-1 text-[11px] cursor-pointer pb-2">
                 <input type="checkbox" checked={!!cl.is_percentage}
                   onChange={e => patch(i, { is_percentage: e.target.checked })}
-                  data-testid={`compliance-pct-${i}`} /> percentage of gross
+                  data-testid={`compliance-pct-${i}`} /> a percentage
               </label>
+              {!isEmployer && (
+                <div className="col-span-2">
+                  <Label className="text-[10px]">Worked out on</Label>
+                  <Select value={cl.base || 'gross'} onValueChange={v => patch(i, { base: v })}>
+                    <SelectTrigger className="h-8 text-xs" data-testid={`compliance-base-${i}`}><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="gross">Full gross pay</SelectItem>
+                      <SelectItem value="after_previous">Pay left after the lines above</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {cl.base === 'after_previous' && (
+                    <p className="text-[10px] text-amber-600 mt-1" data-testid={`compliance-base-hint-${i}`}>
+                      Taken off what is left once every line above it has come off. Use the arrows to
+                      set which ones come first.
+                    </p>
+                  )}
+                </div>
+              )}
               {isEmployer && (
                 <div>
                   <Label className="text-[10px]">How it is paid</Label>

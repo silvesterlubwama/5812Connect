@@ -2769,3 +2769,14 @@ entries and catalogue edits by person and shop. **Staff list** — a printable A
 sheet of names, titles and responsibilities. **Standby** — the paired deployment is
 pinged every 15 minutes and the admins are emailed after two misses; there is still
 no automatic failover by the user's choice ("nothing on its own, but shout").
+
+
+## iter437 additions (2026-12-01)
+
+**Restores no longer duplicate.** Id-less rows (settings, preferences, extensions)
+are matched on a natural key or their contents, transient collections and receipt
+counters never travel in an archive, and Admin → Data & Backup has a check-then-
+remove repair for a server that already holds extra copies.
+
+**Deduction order.** A statutory line can be worked out on full gross or on the pay
+left after the lines above it, with arrows setting that order.

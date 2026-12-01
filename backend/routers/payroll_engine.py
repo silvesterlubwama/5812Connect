@@ -16,6 +16,8 @@ Line shape (hr_settings.compliance_lines):
       amount: float,                 # rate (%) or fixed amount
       applies_to?: "everyone" | "opt_in",   # default "everyone"
       active_months?: [int],         # 1-12; empty/absent = every month (LST = Jul-Oct)
+      base?: "gross" | "after_previous",    # what a percentage is worked out on
+      order?: float,                 # lower numbers come off first; default entry order
       band_mode?: "progressive" | "bracket_amount",   # default "progressive"
       bands?: [{up_to: float|None, rate: float, amount: float}],
       account_code?: str,            # expense account (employer side)
@@ -212,7 +214,13 @@ def apply_statutory_lines(compliance_lines: list, salary: dict, gross: float,
     overrides = (salary or {}).get("statutory_overrides") or {}
     out = {"items": [], "employee_deductions": 0.0, "pay_additions": 0.0,
            "employer_cost": 0.0, "withheld_liability": 0.0, "cycle_stamps": {}}
-    for raw in (compliance_lines or []):
+    # Some lines are worked out on the full gross, others on what is left after
+    # the lines before them (a savings scheme or a loan taken off pay that has
+    # already had PAYE and NSSF removed). `order` decides what "before" means;
+    # lines without one keep the order they were entered in.
+    ordered = sorted(enumerate(compliance_lines or []),
+                     key=lambda pair: (float(pair[1].get("order") or 0), pair[0]))
+    for _pos, raw in ordered:
         key = line_key(raw)
         if not in_collection_window(raw, period):
             continue
@@ -220,7 +228,13 @@ def apply_statutory_lines(compliance_lines: list, salary: dict, gross: float,
         line = _resolve(raw, override)
         if line is None:
             continue
-        amount, detail = _calc(line, gross)
+        basis = (line.get("base") or "gross").lower()
+        base_amount = gross
+        if basis == "after_previous":
+            base_amount = round(max(gross - out["employee_deductions"], 0), 2)
+        amount, detail = _calc(line, base_amount)
+        if basis == "after_previous" and line.get("is_percentage"):
+            detail = f"{detail} · on pay after earlier deductions"
         if amount <= 0:
             continue
         ltype = (line.get("type") or "deduction").lower()
@@ -234,6 +248,8 @@ def apply_statutory_lines(compliance_lines: list, salary: dict, gross: float,
             "auto_generated": True,
             "details": detail + (" · per-employee rate" if line.get("overridden") else ""),
             "liability_account_code": line.get("liability_account_code") or DEFAULT_LIABILITY_CODE,
+            "base": basis,
+            "base_amount": base_amount,
         }
         if line.get("bands"):
             item["bands"] = line["bands"]
