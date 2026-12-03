@@ -3855,3 +3855,31 @@ the help text switches with the choice.
 queue verified end to end in Node (fails → queued → survives reload → stays until
 it prints → clears); the three controls and the waiting strip driven in the browser.
 Hardware itself cannot be exercised here — the printer and scale need a real till.
+
+## iter440 — 2026-12-03 — Wrong amount reaching finance from a sale (fix)
+
+**Cause** — the weighed-goods work in iter434 rebuilt a sale's total as
+"sum of line totals − discount + packaging". Each line total already has its own
+packaging added and its discount taken off, so any sale containing a weighed line
+*and* a discount or a packaging charge went to the books short by exactly the
+discount, plus the packaging counted twice. A 26,420 receipt posted 24,040.
+
+**Fix (routers/sales.py)** — the server no longer rebuilds the totals. It applies
+only the difference it actually had to correct on a line (when it puts a catalogue
+price back over a till price), leaving packaging, discounts and anything else on the
+receipt untouched. A line's own price part is rebuilt without disturbing its extras.
+
+**Put the books back in step** — Finance → "Check sales against the books" lists
+every paid sale whose journal entry carries a different figure (or never reached the
+books), with the receipt and the posted amount side by side, and re-posts them at
+the receipt amount — reversal and all, so the correction is traceable rather than
+edited in place. `GET /api/finance/admin/sale-posting-check` and
+`POST /api/finance/admin/sale-posting-repair`, both admin-only and audited. On this
+database it found 5 and put them right.
+
+**Tests** — tests/test_iter440_sale_total_to_finance.py (5): weighed + packaging +
+discount keeps its total, a server correction moves the total by exactly its own
+difference, a mixed basket leaves the sound lines alone, an ordinary sale is passed
+through untouched, and what posts to the ledger equals the sale total. Test fixtures
+now also remove the ledger entries they create, after test sales were found leaving
+orphaned journal entries behind (157 cleared).

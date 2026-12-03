@@ -121,6 +121,7 @@ async def create_sale(data: SaleCreate, current_user: dict = Depends(get_current
     # A price typed in at the till is only allowed on items marked for it, and
     # is recorded against the list price so the receipt and the books show the
     # percentage the cashier gave away (or added).
+    repriced_delta = 0.0   # what the server had to correct on the lines
     repriced = [it for it in (doc.get("items") or []) if it.get("price_edited")]
     if repriced:
         allowed = {}
@@ -176,15 +177,22 @@ async def create_sale(data: SaleCreate, current_user: dict = Depends(get_current
             if not it.get("price_edited"):
                 it["unit_price"] = float((product.get("store_prices") or {}).get(doc.get("location_id")) or 0) \
                     or float(product.get("price") or 0)
-                it["line_total"] = round(float(it["unit_price"]) * float(it["qty"]), 2)
-        # The lines were just repriced from the catalogue, so the totals have to
-        # follow them — otherwise a tampered till price leaves the receipt
-        # saying one thing and the books another.
-        recomputed = round(sum(float(i.get("line_total") or 0) for i in (doc.get("items") or [])), 2)
-        if doc.get("subtotal") is not None or abs(recomputed - float(doc.get("total") or 0)) > 0.01:
-            doc["subtotal"] = recomputed
-            doc["total"] = round(recomputed - float(doc.get("discount") or 0)
-                                 + float(doc.get("packaging_total") or 0), 2)
+                was = float(it.get("line_total") or 0)
+                # A line already carries its own packaging and discount, so only
+                # the price part is rebuilt and the rest of the line is left alone.
+                extras = was - float(it.get("subtotal") or was)
+                it["subtotal"] = round(float(it["unit_price"]) * float(it["qty"]), 2)
+                it["line_total"] = round(it["subtotal"] + extras, 2)
+                repriced_delta += it["line_total"] - was
+
+    # Only the difference the server made is applied to the totals. Rebuilding
+    # them from scratch would double-count packaging and discounts, which are
+    # already inside each line, and would throw away anything else on the
+    # receipt — that is what sent a wrong figure through to finance.
+    if abs(repriced_delta) > 0.01:
+        doc["total"] = round(float(doc.get("total") or 0) + repriced_delta, 2)
+        if doc.get("subtotal") is not None:
+            doc["subtotal"] = round(float(doc["subtotal"]) + repriced_delta, 2)
     # Capture store name on the sale for the receipt header.
     # Priority: store_settings.store_name (custom branded name) → location.name → blank.
     # ALSO auto-tag the sale to the default cash/bank/momo chart account for this store

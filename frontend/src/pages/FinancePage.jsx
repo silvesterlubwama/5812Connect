@@ -776,6 +776,72 @@ function BackfillButtons({ onDone }) {
       <Button size="sm" variant="outline" className="text-indigo-700 border-indigo-300 hover:bg-indigo-50" onClick={() => run('social')} disabled={!!busy} data-testid="finance-backfill-social">
         {busy === 'social' ? 'Posting…' : 'Post all social payments'}
       </Button>
+      <SalePostingCheck onDone={onDone} />
+    </>
+  );
+}
+
+// ─── TILL vs BOOKS (admin-only) ──────────────────────────────
+// Every paid sale should sit in the books at the amount printed on its receipt.
+// This finds the ones that do not and re-posts them, reversal and all, so the
+// correction is traceable instead of edited in place.
+function SalePostingCheck({ onDone }) {
+  const [report, setReport] = useState(null);
+  const [busy, setBusy] = useState('');
+
+  const check = async () => {
+    setBusy('check');
+    try {
+      const r = await api.get('/finance/admin/sale-posting-check');
+      setReport(r.data);
+      if (r.data.clean) toast.success(`All ${r.data.checked} sales match the books`);
+    } catch (e) { toast.error(e?.response?.data?.detail || 'Could not check the sales'); }
+    setBusy('');
+  };
+
+  const repair = async () => {
+    setBusy('fix');
+    try {
+      const ids = [...(report.wrong_amount || []), ...(report.never_posted || [])].map(r => r.sale_id);
+      const r = await api.post('/finance/admin/sale-posting-repair', { sale_ids: ids });
+      toast.success(`${r.data.fixed.length} sale${r.data.fixed.length === 1 ? '' : 's'} put right in the books`);
+      if (r.data.failed.length) toast.error(`${r.data.failed.length} could not be re-posted`, { duration: 12000 });
+      await check();
+      onDone?.();
+    } catch (e) { toast.error(e?.response?.data?.detail || 'Could not put the books right'); }
+    setBusy('');
+  };
+
+  const off = (report?.wrong_amount?.length || 0) + (report?.never_posted?.length || 0);
+
+  return (
+    <>
+      <Button size="sm" variant="outline" className="text-indigo-700 border-indigo-300 hover:bg-indigo-50"
+        onClick={check} disabled={!!busy} data-testid="finance-sale-check">
+        {busy === 'check' ? 'Checking…' : 'Check sales against the books'}
+      </Button>
+      {report && off > 0 && (
+        <div className="w-full mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs space-y-1.5"
+             data-testid="finance-sale-check-report">
+          <p className="font-semibold text-amber-900">
+            {off} sale{off === 1 ? '' : 's'} do not match the books
+          </p>
+          <ul className="space-y-0.5 text-amber-900">
+            {(report.wrong_amount || []).slice(0, 8).map(w => (
+              <li key={w.sale_id} data-testid={`finance-sale-off-${w.sale_id}`}>
+                · {w.receipt || w.sale_id}: receipt {Number(w.on_receipt).toLocaleString()}, books {Number(w.in_books).toLocaleString()}
+              </li>
+            ))}
+            {(report.never_posted || []).slice(0, 5).map(w => (
+              <li key={w.sale_id}>· {w.receipt || w.sale_id}: {Number(w.total).toLocaleString()} never reached the books</li>
+            ))}
+          </ul>
+          <Button size="sm" className="h-7 text-xs" onClick={repair} disabled={busy === 'fix'}
+            data-testid="finance-sale-repair">
+            {busy === 'fix' ? 'Putting right…' : 'Re-post them at the receipt amount'}
+          </Button>
+        </div>
+      )}
     </>
   );
 }

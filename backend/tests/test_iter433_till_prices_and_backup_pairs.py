@@ -52,7 +52,11 @@ def shop():
         with org_bypass():
             await raw_db.products.delete_many({"id": {"$in": [OPEN_ITEM, FIXED_ITEM]}})
             await raw_db.locations.delete_many({"id": CAMPUS})
+            sale_ids = [s["id"] for s in await raw_db.sales.find(
+                {"location_id": CAMPUS}, {"_id": 0, "id": 1}).to_list(500)]
             await raw_db.sales.delete_many({"location_id": CAMPUS})
+            await raw_db.finance_journal_entries.delete_many(
+                {"source": "sale", "reference": {"$in": sale_ids}})
             await raw_db.backup_pairs.delete_many({"label": {"$regex": f"^zt{TAG}"}})
             await raw_db.backup_pair_snapshots.delete_many({"label": {"$regex": f"^zt{TAG}"}})
     _run(_rm())

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
 
-from deps import db, require_admin
+from deps import db, logger, require_admin, _audit
 
 from ._common import FINANCE_COLLECTIONS, ensure_seed_accounts, _now
 
@@ -145,3 +145,78 @@ async def backfill_social_payments(current_user: dict = Depends(require_admin)):
                 errors.append({"payment_id": pay.get("id"), "error": str(e)[:200]})
     return {"processed": posted + skipped + failed, "posted_or_replayed": posted,
             "skipped": skipped, "failed": failed, "error_sample": errors}
+
+
+@router.get("/sale-posting-check")
+async def sale_posting_check(limit: int = 500, current_user: dict = Depends(require_admin)):
+    """Does every paid sale sit in the books at the amount on its receipt?
+
+    Reports only — nothing is changed. A sale shows up here when the journal
+    entry behind it carries a different figure (an older version of the till
+    could send one), or when a paid sale never reached the books at all.
+    """
+    sales = await db.sales.find(
+        {"voided": {"$ne": True}},
+        {"_id": 0, "id": 1, "total": 1, "receipt_number": 1, "created_at": 1,
+         "payment_status": 1, "location_id": 1},
+    ).sort("created_at", -1).to_list(min(limit, 2000))
+
+    wrong, missing = [], []
+    for s in sales:
+        if (s.get("payment_status") or "").lower() != "paid":
+            continue
+        total = round(float(s.get("total") or 0), 2)
+        if total <= 0:
+            continue
+        je = await db.finance_journal_entries.find_one(
+            {"source": "sale", "reference": s["id"]}, {"_id": 0, "id": 1, "lines": 1})
+        if not je:
+            missing.append({"sale_id": s["id"], "receipt": s.get("receipt_number"),
+                            "total": total, "created_at": s.get("created_at")})
+            continue
+        posted = round(max(float(ln.get("debit") or 0) for ln in je["lines"]), 2)
+        if abs(posted - total) > 0.01:
+            wrong.append({"sale_id": s["id"], "receipt": s.get("receipt_number"),
+                          "journal_entry_id": je["id"], "on_receipt": total, "in_books": posted,
+                          "difference": round(total - posted, 2), "created_at": s.get("created_at")})
+    return {"checked": len(sales), "wrong_amount": wrong, "never_posted": missing,
+            "clean": not wrong and not missing}
+
+
+@router.post("/sale-posting-repair")
+async def sale_posting_repair(data: dict, current_user: dict = Depends(require_admin)):
+    """Put the books back in step with the receipts.
+
+    Body: {sale_ids: [...]} — each entry is reversed and posted again at the
+    amount on the receipt, so the correction is traceable rather than silently
+    edited. A paid sale that never reached the books is simply posted.
+    """
+    ids = (data or {}).get("sale_ids") or []
+    if not ids:
+        return {"error": "Pick the sales to put right", "fixed": 0}
+
+    from ._common import reverse_journal_entry
+    from .postings import post_sale
+
+    fixed, failed = [], []
+    for sale_id in ids[:200]:
+        sale = await db.sales.find_one({"id": sale_id}, {"_id": 0})
+        if not sale or (sale.get("payment_status") or "").lower() != "paid":
+            failed.append({"sale_id": sale_id, "reason": "not a paid sale"})
+            continue
+        try:
+            je = await db.finance_journal_entries.find_one(
+                {"source": "sale", "reference": sale_id}, {"_id": 0, "id": 1})
+            if je:
+                await reverse_journal_entry(
+                    je["id"], reason=f"Re-posted at the receipt amount for {sale.get('receipt_number') or sale_id}",
+                    current_user=current_user)
+            posted = await post_sale(sale, current_user)
+            fixed.append({"sale_id": sale_id, "amount": round(float(sale.get("total") or 0), 2),
+                          "journal_entry_id": (posted or {}).get("id")})
+        except Exception as e:
+            logger.error(f"[finance] could not re-post sale {sale_id}: {e}")
+            failed.append({"sale_id": sale_id, "reason": str(e)[:200]})
+    await _audit(current_user["id"], "repair", "sale_posting", ",".join(ids[:5]),
+                 {"fixed": len(fixed), "failed": len(failed)})
+    return {"fixed": fixed, "failed": failed}
