@@ -145,7 +145,7 @@ export function buildReceiptBytes(sale, opts = {}) {
 
 // ---------------------------------------------------------------- config
 const DEFAULTS = {
-  connection: 'none',          // none | usb | bluetooth | network
+  connection: 'none',          // none | usb | bluetooth | rawbt | network
   paper: 'auto',               // auto → follow the shop's own setting; 80mm → 48 cols, 58mm → 32
   baudRate: 9600,              // serial printers vary; the wrong speed prints nothing (iter421)
   cutMode: 'partial',          // partial | full | none
@@ -208,6 +208,7 @@ export async function isReady() {
   const cfg = getTillConfig();
   if (cfg.connection === 'network') return !!cfg.network?.host;
   if (cfg.connection === 'bluetooth') return !!btChar || !!cfg.bluetoothName;
+  if (cfg.connection === 'rawbt') return true;
   if (cfg.connection === 'usb') return !!(await getDeviceForRole('receipt_printer'));
   return false;
 }
@@ -288,20 +289,76 @@ const BT_SERVICES = [
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
 ];
 let btChar = null;      // cached GATT characteristic for this session
+let btDevice = null;    // the device itself, so a drop can be reconnected
 
+/**
+ * Android hands a printer back as "paired" in its own settings, but the browser
+ * never sees that pairing — the page has to be introduced to the printer itself,
+ * and only while the cashier is actually tapping something. So the link is kept
+ * open for the whole shift instead of being rebuilt per receipt.
+ */
 export async function connectBluetooth() {
   if (!navigator.bluetooth) return { ok: false, reason: 'This browser cannot use Bluetooth printers' };
   try {
-    const device = await navigator.bluetooth.requestDevice({
-      filters: BT_SERVICES.map(s => ({ services: [s] })),
-      optionalServices: BT_SERVICES,
-    });
+    let device;
+    try {
+      device = await navigator.bluetooth.requestDevice({
+        filters: BT_SERVICES.map(s => ({ services: [s] })),
+        optionalServices: BT_SERVICES,
+      });
+    } catch (e) {
+      // Plenty of pocket printers advertise nothing we can filter on. Fall back
+      // to showing every device so the cashier can pick theirs by name.
+      if (String(e?.name) === 'NotFoundError') {
+        device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true, optionalServices: BT_SERVICES,
+        });
+      } else throw e;
+    }
     btChar = await _btCharacteristic(device);
+    _watchDevice(device);
     saveTillConfig({ connection: 'bluetooth', bluetoothName: device.name || 'Bluetooth printer' });
     return { ok: true, name: device.name || 'Bluetooth printer' };
   } catch (e) {
-    return { ok: false, reason: e?.message || String(e) };
+    return { ok: false, reason: _btReason(e) };
   }
+}
+
+function _btReason(e) {
+  const msg = e?.message || String(e);
+  if (/User cancelled|chooser/i.test(msg)) return 'No printer chosen';
+  if (/No writable service/i.test(msg)) {
+    return 'That printer does not accept receipts over this kind of Bluetooth — use the RawBT option';
+  }
+  if (/GATT|connect/i.test(msg)) return 'The printer dropped the connection — switch it off and on, then tap Connect';
+  return msg;
+}
+
+function _watchDevice(device) {
+  btDevice = device;
+  device.removeEventListener?.('gattserverdisconnected', _onBtDrop);
+  device.addEventListener?.('gattserverdisconnected', _onBtDrop);
+}
+
+function _onBtDrop() {
+  btChar = null;
+  // Printers sleep between sales; come straight back so the next receipt is not
+  // the one that discovers the link is gone.
+  setTimeout(async () => {
+    try {
+      if (btDevice && !btDevice.gatt?.connected) {
+        btChar = await _btCharacteristic(btDevice);
+      }
+    } catch { /* the next print will report it */ }
+  }, 1200);
+}
+
+/** Is there a live link right now? Used to warn before the sale, not after. */
+export function bluetoothLinkState() {
+  const cfg = getTillConfig();
+  if (cfg.connection !== 'bluetooth') return 'n/a';
+  if (btChar && btDevice?.gatt?.connected) return 'connected';
+  return btDevice ? 'sleeping' : 'not-connected';
 }
 
 async function _btCharacteristic(device) {
@@ -320,12 +377,20 @@ async function _btCharacteristic(device) {
 async function sendBluetooth(payload) {
   try {
     if (!btChar || !btChar.service?.device?.gatt?.connected) {
-      // Reconnect silently if the browser still remembers the device.
-      const known = navigator.bluetooth?.getDevices ? await navigator.bluetooth.getDevices() : [];
-      const cfg = getTillConfig();
-      const device = known.find(d => d.name === cfg.bluetoothName) || known[0];
-      if (!device) return { printed: false, transport: 'bluetooth', reason: 'Printer not connected — tap Connect printer' };
+      // The device we were introduced to earlier in this session comes first;
+      // only then ask the browser what it still remembers.
+      let device = btDevice;
+      if (!device && navigator.bluetooth?.getDevices) {
+        const known = await navigator.bluetooth.getDevices().catch(() => []);
+        const cfg = getTillConfig();
+        device = known.find(d => d.name === cfg.bluetoothName) || known[0];
+      }
+      if (!device) {
+        return { printed: false, transport: 'bluetooth', needsPairing: true,
+                 reason: 'The printer is paired with Android, but this page has not been introduced to it yet — tap Connect printer once' };
+      }
       btChar = await _btCharacteristic(device);
+      _watchDevice(device);
     }
     // BLE writes cap out around 20 bytes per packet on cheap printers.
     for (let i = 0; i < payload.length; i += 180) {
@@ -336,7 +401,34 @@ async function sendBluetooth(payload) {
     return { printed: true, transport: 'bluetooth' };
   } catch (e) {
     btChar = null;
-    return { printed: false, transport: 'bluetooth', reason: e?.message || String(e) };
+    return { printed: false, transport: 'bluetooth', reason: _btReason(e) };
+  }
+}
+
+/**
+ * Most cheap 58mm pocket printers speak old-style Bluetooth, which no browser can
+ * reach — those are the ones that pair fine in Android settings and then do
+ * nothing. RawBT is a free Android app that owns the printer and takes the
+ * receipt from us as ESC/POS, so the paper comes out of exactly the printer
+ * Android is already paired with.
+ */
+async function sendRawBt(payload) {
+  try {
+    let binary = '';
+    for (const b of payload) binary += String.fromCharCode(b);
+    const data = btoa(binary);
+    const url = `rawbt:base64,${data}`;
+    const before = Date.now();
+    window.location.href = url;
+    // If no app answers the rawbt: link the page simply stays put.
+    await new Promise(r => setTimeout(r, 1200));
+    if (document.hidden || Date.now() - before > 3000) {
+      return { printed: true, transport: 'rawbt' };
+    }
+    return { printed: true, transport: 'rawbt', unconfirmed: true };
+  } catch (e) {
+    return { printed: false, transport: 'rawbt',
+             reason: 'Could not hand the receipt to RawBT — install RawBT from the Play Store and set your printer in it' };
   }
 }
 
@@ -448,6 +540,7 @@ export async function sendBytes(payload, storeSettings = {}, title = 'Receipt') 
   const cfg = getTillConfig();
   if (cfg.connection === 'usb') return sendUsb(payload);
   if (cfg.connection === 'bluetooth') return sendBluetooth(payload);
+  if (cfg.connection === 'rawbt') return sendRawBt(payload);
   // storeSettings carries the store id, which is how the shop's own print
   // helper is found (iter422).
   if (cfg.connection === 'network') return sendNetwork(payload, storeSettings, title);

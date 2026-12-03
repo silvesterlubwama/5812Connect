@@ -3,7 +3,7 @@ import { QRCode as QRCodeLogo } from 'react-qrcode-logo';
 import { toast } from 'sonner';
 import { escapeHtml as e } from '../utils/htmlEscape';
 import { printHtmlDocument } from '../utils/printHtml';
-import { printSaleReceipt, isReady as isTillReady, getTillConfig } from '../utils/tillPrinter';
+import { printSaleReceipt, isReady as isTillReady, getTillConfig, connectBluetooth } from '../utils/tillPrinter';
 
 const LOGO_URL = 'https://i0.wp.com/5812-global.org/wp-content/uploads/2021/12/rgb_global_h.png?w=400&ssl=1';
 
@@ -34,7 +34,7 @@ export default function Receipt({ sale, storeSettings = {}, storeName = '58:12 G
   useEffect(() => {
     if (!autoPrint || !sale || autoPrintedRef.current) return;
     autoPrintedRef.current = true;
-    const t = setTimeout(() => printFnRef.current?.(), 500);
+    const t = setTimeout(() => printFnRef.current?.(true), 500);
     return () => clearTimeout(t);
   }, [autoPrint, sale]);
 
@@ -73,10 +73,36 @@ export default function Receipt({ sale, storeSettings = {}, storeName = '58:12 G
 
   // Straight to the thermal roll when this till has a printer set up; the
   // browser dialog is the fallback so a sale is never stuck (iter411).
-  const handlePrint = async () => {
+  const handlePrint = async (auto = false) => {
     const till = await printSaleReceipt(sale, storeSettings, { trackingUrl });
-    if (till.printed) { toast.success('Receipt sent to the printer'); return; }
-    if (till.transport !== 'none') toast.error(`${till.reason || 'Printer not available'} — opening the print dialog`);
+    if (till.printed) {
+      if (till.unconfirmed) toast.message('Receipt handed to RawBT — check the printer');
+      else toast.success('Receipt sent to the printer');
+      return;
+    }
+    // A Bluetooth printer can only be introduced to the page while the cashier
+    // is tapping something, so an automatic print that finds no link has to ask
+    // rather than quietly fall back to the A4 dialog.
+    if (till.needsPairing) {
+      toast.error(till.reason, {
+        duration: 15000,
+        action: {
+          label: 'Connect printer',
+          onClick: async () => {
+            const res = await connectBluetooth();
+            if (!res.ok) { toast.error(res.reason || 'Could not connect'); return; }
+            toast.success(`${res.name} connected`);
+            handlePrint();
+          },
+        },
+      });
+      return;
+    }
+    if (till.transport !== 'none') {
+      toast.error(`${till.reason || 'Printer not available'}${auto ? '' : ' — opening the print dialog'}`,
+        auto ? { duration: 12000, action: { label: 'Print again', onClick: () => handlePrint() } } : undefined);
+      if (auto) return;   // don't throw an A4 dialog at a cashier mid-queue
+    }
     printViaBrowser();
   };
 
@@ -345,7 +371,7 @@ export default function Receipt({ sale, storeSettings = {}, storeName = '58:12 G
 
       <div className="flex gap-2 pt-2 border-t border-border">
         <button
-          onClick={handlePrint}
+          onClick={() => handlePrint()}
           data-testid="receipt-print-btn"
           className="flex-1 bg-primary text-primary-foreground rounded-md py-2 text-sm font-medium hover:opacity-90 transition"
         >{tillReady ? 'Print Receipt' : 'Print Receipt'}</button>

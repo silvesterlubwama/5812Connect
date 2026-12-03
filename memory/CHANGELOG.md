@@ -3791,3 +3791,33 @@ and only-a-scan validation), verified live against the preview API too.
 tests/test_iter437_deduction_order_and_base.py (6) all pass, plus the existing
 statutory payroll suites (28). UI verified: the new base selector, the ordering
 arrows and the repair panel.
+
+## iter438 — 2026-12-03 — Bluetooth receipt printing on Android
+
+Reported: printer paired over Bluetooth on Android, nothing printed after a sale.
+Two causes, both addressed:
+
+1. **Pairing in Android is not pairing with the page.** The browser only sees a
+   printer the page itself was introduced to, and only while the cashier is
+   tapping something — an automatic print 500ms after the sale could not do it.
+   - The link is now held open for the whole session (device kept, not just the
+     characteristic), reconnects by itself when the printer nods off
+     (`gattserverdisconnected` + retry), and the till printer dialog shows whether
+     the link is live, asleep or not yet made.
+   - If an automatic print finds no link it no longer falls silently into the A4
+     dialog: the cashier gets a 15-second message with a **Connect printer** button,
+     and the receipt prints on that tap. A failed print offers **Print again**.
+   - The device chooser now falls back to listing every nearby device when a
+     printer advertises no service we can filter on, and failures read in plain
+     words instead of raw GATT errors.
+
+2. **Cheap pocket printers speak old-style Bluetooth no browser can reach** — the
+   ones that pair perfectly in Android settings and then do nothing. New connection
+   type **Bluetooth (Android app)**: the receipt is handed to RawBT (free Play Store
+   app) as ESC/POS, which prints to the printer Android is already paired with. The
+   dialog explains it and links to the app; the "this device can't talk to that
+   printer" note now points Android users at it.
+
+Same ESC/POS bytes as every other route, so the feed-before-cut fix and the
+percentage lines are unchanged. Verified in the browser: both new options appear and
+the help text switches with the choice.

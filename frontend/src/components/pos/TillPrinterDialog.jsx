@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bluetooth, Loader2, Network, Printer, Usb, Wifi, X, Info } from 'lucide-react';
+import { Bluetooth, Loader2, Network, Printer, Smartphone, Usb, Wifi, X, Info } from 'lucide-react';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Switch } from '../ui/switch';
 import { toast } from 'sonner';
 import {
-  capabilities, connectBluetooth, connectUsb, getTillConfig, isReady,
+  bluetoothLinkState, capabilities, connectBluetooth, connectUsb, getTillConfig, isReady,
   openDrawer, paperFor, saveTillConfig, storePaper, testPrint, testPrintViaBrowser,
 } from '../../utils/tillPrinter';
 import { unpairRole } from '../../utils/deviceRoles';
@@ -17,7 +17,8 @@ import { ShopPrintHelper } from './ShopPrintHelper';
 
 const CONNECTIONS = [
   { id: 'usb', label: 'USB cable', icon: Usb, blurb: 'Plugged into this computer' },
-  { id: 'bluetooth', label: 'Bluetooth', icon: Bluetooth, blurb: 'Portable printer paired over Bluetooth' },
+  { id: 'bluetooth', label: 'Bluetooth', icon: Bluetooth, blurb: 'Portable printer, introduced to this page once' },
+  { id: 'rawbt', label: 'Bluetooth (Android app)', icon: Smartphone, blurb: 'Uses the RawBT app for printers Android already paired' },
   { id: 'network', label: 'Network / Wi-Fi', icon: Network, blurb: "Printer's own address, via the shop helper" },
   { id: 'none', label: "This computer's printer", icon: Printer, blurb: 'Whatever is installed in Windows — can print silently' },
 ];
@@ -82,6 +83,7 @@ export default function TillPrinterDialog({ open, onOpenChange, storeSettings = 
   };
 
   const needsPairing = cfg.connection === 'usb' || cfg.connection === 'bluetooth';
+  const btLink = bluetoothLinkState();
   const unsupported = (cfg.connection === 'usb' && !caps.usbSerial && !caps.usbRaw)
     || (cfg.connection === 'bluetooth' && !caps.bluetooth);
   const resolvedPaper = paperFor(cfg, storeSettings);
@@ -126,8 +128,40 @@ export default function TillPrinterDialog({ open, onOpenChange, storeSettings = 
           {unsupported && (
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5" data-testid="till-unsupported-note">
               This device can't talk to that kind of printer — iPhones and iPads never can.
-              Receipts will keep using the browser's Print window instead.
+              On Android, use <strong>Bluetooth (Android app)</strong> instead; everywhere else
+              receipts keep using the browser's Print window.
             </p>
+          )}
+
+          {cfg.connection === 'bluetooth' && !unsupported && (
+            <div className="text-[11px] rounded-lg border p-2.5 space-y-1.5 bg-muted/30" data-testid="till-bluetooth-help">
+              <p>
+                Pairing the printer in Android's own settings is not enough — the page has to be
+                introduced to it as well. Tap <strong>Connect printer</strong> once per device and
+                leave this tab open; the link is kept alive between sales and picked back up if the
+                printer nods off.
+              </p>
+              {btLink === 'connected' && <p className="text-emerald-700" data-testid="till-bt-live">Link is live right now.</p>}
+              {btLink === 'sleeping' && <p className="text-amber-700" data-testid="till-bt-sleeping">Printer is asleep — the next receipt will wake it.</p>}
+              {btLink === 'not-connected' && <p className="text-amber-700" data-testid="till-bt-cold">Not introduced yet on this device.</p>}
+              <p className="text-muted-foreground">
+                If the chooser shows nothing, or it connects but no paper comes out, the printer speaks
+                older Bluetooth that no browser can reach — use <strong>Bluetooth (Android app)</strong> instead.
+              </p>
+            </div>
+          )}
+
+          {cfg.connection === 'rawbt' && (
+            <div className="text-[11px] rounded-lg border p-2.5 space-y-1.5 bg-muted/30" data-testid="till-rawbt-help">
+              <p>
+                For the pocket printers that pair fine in Android and then do nothing. Install
+                <strong> RawBT</strong> from the Play Store, open it once and pick your printer there.
+                Receipts are then handed straight to it — no cable, no helper on the shop network.
+              </p>
+              <a className="text-primary underline" target="_blank" rel="noreferrer"
+                 href="https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter"
+                 data-testid="till-rawbt-link">Get RawBT</a>
+            </div>
           )}
 
           {cfg.connection === 'usb' && !unsupported && (
