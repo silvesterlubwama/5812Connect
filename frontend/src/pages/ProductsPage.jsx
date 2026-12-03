@@ -37,6 +37,9 @@ import ChangeCalculator from '../components/ChangeCalculator';
 import { COUNTRY_TO_CURRENCY } from '../utils/cashDenominations';
 import { SOUNDS, haptic, isWebSerialSupported, requestSerialPort, kickCashDrawer, describePeripheralSupport } from '../utils/posPeripherals';
 import TillPrinterDialog from '../components/pos/TillPrinterDialog';
+import { TillPrinterCheck } from '../components/pos/TillPrinterCheck';
+import { TillScaleButton } from '../components/pos/TillScaleButton';
+import { takeWeight } from '../utils/tillScale';
 import { RefundDialog } from '../components/pos/RefundDialog';
 import { OpenTabsDialog } from '../components/pos/OpenTabsDialog';
 import { TablePlan } from '../components/pos/TablePlan';
@@ -1262,6 +1265,8 @@ export default function ProductsPage() {
             <span className={`w-1.5 h-1.5 rounded-full ${tillPrinterReady ? 'bg-green-500' : 'bg-muted-foreground'}`} />
             <Printer size={12} /> {tillPrinterReady ? 'Printer Ready' : 'Printer'}
           </Button>
+          <TillPrinterCheck storeSettings={storeSettings || {}} />
+          <TillScaleButton />
           {/* Peripheral support diagnostics — shows what works in current browser */}
           <PeripheralDiagnostics />
           {/* Offline status indicator */}
@@ -1437,6 +1442,17 @@ export default function ProductsPage() {
                           autoFocus
                         />
                         <span className="text-[10px] text-muted-foreground">{item.unit_of_measure || 'kg'}</span>
+                        <button
+                          className="h-5 px-1 rounded bg-secondary hover:bg-border text-[9px] font-medium"
+                          title="Take the weight off the scale"
+                          data-testid={`cart-scale-${_cartKey(item)}`}
+                          onClick={() => {
+                            const r = takeWeight();
+                            if (!r.ok) { toast.error(r.reason); return; }
+                            const key = _cartKey(item);
+                            setCart(prev => prev.map(i => _cartKey(i) === key ? { ...i, qty: r.kg } : i));
+                          }}
+                        >SCALE</button>
                       </div>
                       ) : (
                       <div className="flex items-center gap-1">

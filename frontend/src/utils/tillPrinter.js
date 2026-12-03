@@ -348,6 +348,7 @@ function _onBtDrop() {
     try {
       if (btDevice && !btDevice.gatt?.connected) {
         btChar = await _btCharacteristic(btDevice);
+        flushPrintQueue({ silent: true });
       }
     } catch { /* the next print will report it */ }
   }, 1200);
@@ -536,7 +537,19 @@ async function sendNetworkTo(host, port, payload, storeSettings = {}, title = 'R
 export function clearPrinterCooldown() { netCooldown.clear(); }
 
 /** Route raw bytes to whichever printer this till is set up with. */
-export async function sendBytes(payload, storeSettings = {}, title = 'Receipt') {
+export async function sendBytes(payload, storeSettings = {}, title = 'Receipt', opts = {}) {
+  const res = await _sendBytesOnce(payload, storeSettings, title);
+  // A receipt that could not go out is kept, not lost: it goes to the back of
+  // the queue and leaves with the next successful print or reconnect.
+  if (!res.printed && res.transport !== 'none' && opts.queue !== false) {
+    _enqueue(payload, title, res.reason);
+    res.queued = true;
+  }
+  if (res.printed) flushPrintQueue({ silent: true });
+  return res;
+}
+
+async function _sendBytesOnce(payload, storeSettings = {}, title = 'Receipt') {
   const cfg = getTillConfig();
   if (cfg.connection === 'usb') return sendUsb(payload);
   if (cfg.connection === 'bluetooth') return sendBluetooth(payload);
@@ -545,6 +558,73 @@ export async function sendBytes(payload, storeSettings = {}, title = 'Receipt') 
   // helper is found (iter422).
   if (cfg.connection === 'network') return sendNetwork(payload, storeSettings, title);
   return { printed: false, transport: 'none', reason: 'No till printer set up' };
+}
+
+// ------------------------------------------------------------- print queue
+const QUEUE_KEY = '5812:till-print-queue';
+const QUEUE_MAX = 25;
+let flushing = false;
+const queueListeners = new Set();
+
+function _readQueue() {
+  try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { return []; }
+}
+
+function _writeQueue(rows) {
+  localStorage.setItem(QUEUE_KEY, JSON.stringify(rows.slice(-QUEUE_MAX)));
+  queueListeners.forEach(fn => { try { fn(rows.length); } catch { /* listener's problem */ } });
+}
+
+function _enqueue(payload, title, reason) {
+  let binary = '';
+  for (const b of payload) binary += String.fromCharCode(b);
+  const rows = _readQueue();
+  rows.push({ id: `pq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              title, reason, at: new Date().toISOString(), data: btoa(binary) });
+  _writeQueue(rows);
+}
+
+/** How many receipts are waiting, and what they are. */
+export function printQueue() {
+  return _readQueue().map(({ data, ...meta }) => meta);
+}
+
+export function onPrintQueueChange(fn) {
+  queueListeners.add(fn);
+  return () => queueListeners.delete(fn);
+}
+
+export function clearPrintQueue() {
+  _writeQueue([]);
+}
+
+/**
+ * Try the waiting receipts, oldest first. Stops at the first one that still
+ * fails, so the order a customer was served in is the order the paper comes out.
+ */
+export async function flushPrintQueue({ silent = false } = {}) {
+  if (flushing) return { sent: 0, left: _readQueue().length, busy: true };
+  const rows = _readQueue();
+  if (!rows.length) return { sent: 0, left: 0 };
+  flushing = true;
+  let sent = 0, reason = '';
+  try {
+    while (rows.length) {
+      const row = rows[0];
+      const binary = atob(row.data);
+      const payload = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) payload[i] = binary.charCodeAt(i);
+      const res = await _sendBytesOnce(payload, {}, row.title || 'Receipt');
+      if (!res.printed) { reason = res.reason || 'Printer not available'; break; }
+      rows.shift();
+      sent += 1;
+      _writeQueue(rows);
+    }
+  } finally {
+    flushing = false;
+    _writeQueue(rows);
+  }
+  return { sent, left: rows.length, reason, silent };
 }
 
 export async function connectUsb() {
@@ -996,5 +1076,6 @@ export async function testPrint(storeSettings = {}) {
     BOLD_ON, DOUBLE_ON, row('TOTAL', 'UGX 42,500', Math.floor(cols / 2)), DOUBLE_OFF, BOLD_OFF,
     '\n', cutBytes(),
   );
-  return sendBytes(payload, storeSettings, 'Test receipt');
+  // A test never joins the queue: a printer that is off must say so now.
+  return sendBytes(payload, storeSettings, 'Test receipt', { queue: false });
 }

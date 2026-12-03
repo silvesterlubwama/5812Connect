@@ -3821,3 +3821,37 @@ Two causes, both addressed:
 Same ESC/POS bytes as every other route, so the feed-before-cut fix and the
 percentage lines are unchanged. Verified in the browser: both new options appear and
 the help text switches with the choice.
+
+## iter439 — 2026-12-03 — Test print, a queue for failed receipts, and the counter scale
+
+**Printer self test on the till**
+- "Test print" sits next to the Printer button on the sales screen, so staff can
+  prove the printer before a queue forms. It prints the existing test slip through
+  whatever connection the till uses (and the browser print window if none is set
+  up), says plainly whether the printer took it, and never joins the retry queue —
+  a printer that is off has to say so now, not later.
+
+**Receipts that failed are kept, not lost**
+- Any receipt a printer refuses goes into a queue in the till's own storage (last
+  25, survives a reload) instead of vanishing. It leaves with the next successful
+  print, when the Bluetooth link comes back, on a 30-second sweep, or on a tap.
+- An amber "N receipts waiting" strip appears on the sales screen with **Print
+  now** and **clear**, oldest first so the paper comes out in the order customers
+  were served. Test prints and sales with no printer configured are never queued.
+
+**Counter scale (utils/tillScale.js)**
+- Two ways in: a cabled USB/RS232 scale over Web Serial (the ASCII streams CAS,
+  ACLAS, Toledo and the common price-computing scales send) and a BLE scale
+  carrying the standard Weight Scale service.
+- The parser copes with "ST,GS, 2.455kg", "+0002.455 kg", "W2.455" and gram or
+  pound readings, converts to kg and knows stable from settling — a weight is only
+  handed over when the pan has steadied, is not zero, and the reading is fresh.
+- A "Scale" button on the sales screen shows the live reading, steady or settling,
+  and connects or releases the scale. Each weighed cart line gained a **SCALE**
+  button that drops the reading straight into the weight box; typing still works
+  everywhere, and devices that cannot read a scale say so instead of failing.
+
+**Checks** — scale parser verified against eight real scale output shapes; the
+queue verified end to end in Node (fails → queued → survives reload → stays until
+it prints → clears); the three controls and the waiting strip driven in the browser.
+Hardware itself cannot be exercised here — the printer and scale need a real till.

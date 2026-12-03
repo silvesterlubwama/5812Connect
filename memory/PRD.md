@@ -2780,3 +2780,11 @@ remove repair for a server that already holds extra copies.
 
 **Deduction order.** A statutory line can be worked out on full gross or on the pay
 left after the lines above it, with arrows setting that order.
+
+
+## iter439 additions (2026-12-03)
+
+Till hardware: a **Test print** button on the sales screen, a **retry queue** that
+holds any receipt the printer refused and prints it when the printer comes back,
+and **counter scale** support (cabled USB/serial or Bluetooth) with a SCALE button
+on each weighed line. Typing weights by hand still works everywhere.
