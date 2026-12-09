@@ -127,17 +127,18 @@ function ConditionalSoftphone() {
 
 function AppRoutes() {
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, signOutLocally } = useAuth();
   usePwaOfflinePrefetch();
-  // Someone signed in to one organisation but on another's address — their
-  // session belongs to theirs, so take them to it rather than showing their
-  // data under the wrong name.
+  // A session belongs to one organisation. Landing on another organisation's
+  // address used to throw you back to your own, so a second organisation could
+  // never be opened in the same browser — and typing its address looked like it
+  // bounced. Now this tab simply signs out of the organisation it is not in and
+  // shows that organisation's sign-in page; sessions are kept per organisation,
+  // so the other tab stays open.
   React.useEffect(() => {
     const mine = user?.organization_slug;
-    if (mine && mine !== getOrgSlug()) {
-      goToOrg(mine, location.pathname + location.search);
-    }
-  }, [user, location.pathname, location.search]);
+    if (mine && mine !== getOrgSlug()) signOutLocally();
+  }, [user]);
   // Check URL fragment for session_id from Google Auth callback
   if (location.hash?.includes('session_id=')) {
     return <AuthCallback />;

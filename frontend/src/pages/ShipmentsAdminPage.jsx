@@ -47,6 +47,7 @@ function DraggableItemCard({ itemId, className, testId, children, title }) {
 }
 import Papa from 'papaparse';
 import { blobErrorMessage } from '../utils/blobError';
+import { ShipmentInvoiceDialog } from '../components/shipments/ShipmentInvoiceDialog';
 
 const PRIORITY_BADGE = {
   urgent: 'bg-rose-100 text-rose-700',
@@ -59,6 +60,7 @@ export default function ShipmentsAdminPage() {
   const [shipments, setShipments] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
+  const [showInvoice, setShowInvoice] = useState(false);
   const [selected, setSelected] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [showAddItem, setShowAddItem] = useState(false);
@@ -897,6 +899,13 @@ export default function ShipmentsAdminPage() {
                 </Button>
               );
             })()}
+            <Button size="sm" variant="outline" className="text-slate-700 border-slate-300 hover:bg-slate-50"
+              disabled={(selected.items || []).length === 0} onClick={() => setShowInvoice(true)}
+              data-testid="ship-commercial-invoice-btn" title="Value the used goods and build the commercial invoice">
+              <FileText size={11} className="mr-1" /> Commercial Invoice
+            </Button>
+            <ShipmentInvoiceDialog shipmentId={selectedId} shipmentName={selected.name}
+              open={showInvoice} onOpenChange={setShowInvoice} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button size="sm" variant="outline" className="text-slate-700 border-slate-300 hover:bg-slate-50" disabled={(selected.items || []).length === 0} data-testid="ship-manifest-btn" title="Download printable customs manifest PDF — full container or per manifest group">

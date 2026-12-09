@@ -14,6 +14,8 @@ class UserLogin(BaseModel):
     identifier: str
     password: str
     totp_code: Optional[str] = None
+    # Slug or id, for when one email belongs to people in two organisations.
+    organization: Optional[str] = None
 
 class UserOut(BaseModel):
     model_config = ConfigDict(extra="ignore")

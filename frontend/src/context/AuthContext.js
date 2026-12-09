@@ -24,16 +24,22 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
-  const login = async (identifier, password, totpCode = null) => {
+  const login = async (identifier, password, totpCode = null, organization = null) => {
     const payload = { identifier, password };
     if (totpCode) payload.totp_code = totpCode;
-    const res = await authApi.login(identifier, password, totpCode);
+    const res = await authApi.login(identifier, password, totpCode, organization);
     if (res.data.requires_2fa) {
       return { requires_2fa: true };
     }
     // A super admin signs in without being inside any organisation yet. The
     // token only unlocks the organisation picker until one is entered.
     if (res.data.requires_org_selection) {
+      // One email, two organisations, two different people: there is no token to
+      // keep until they say which is theirs, so they sign in again against it.
+      if (res.data.reauth_required) {
+        return { requires_org_selection: true, reauth_required: true,
+                 organizations: res.data.organizations || [], message: res.data.message };
+      }
       secureStorage.setToken(res.data.token);
       return { requires_org_selection: true, organizations: res.data.organizations || [] };
     }
@@ -59,6 +65,14 @@ export const AuthProvider = ({ children }) => {
     return me.data;
   };
 
+  // Drop this tab's session without calling the server: used when a tab is
+  // pointed at an organisation this session does not belong to.
+  const signOutLocally = () => {
+    secureStorage.clearAll();
+    try { window.dispatchEvent(new Event('auth-changed')); } catch (_) {/* SSR safety */}
+    setUser(null);
+  };
+
   const logout = async () => {
     try { await authApi.logout(); } catch (e) { console.warn(e.message || e); }
     secureStorage.clearAll();
@@ -70,7 +84,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, login, logout, enterOrganization }}>
+    <AuthContext.Provider value={{ user, setUser, loading, login, logout, signOutLocally, enterOrganization }}>
       {children}
     </AuthContext.Provider>
   );

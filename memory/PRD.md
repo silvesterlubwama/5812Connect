@@ -2788,3 +2788,16 @@ Till hardware: a **Test print** button on the sales screen, a **retry queue** th
 holds any receipt the printer refused and prints it when the printer comes back,
 and **counter scale** support (cabled USB/serial or Bluetooth) with a SCALE button
 on each weighed line. Typing weights by hand still works everywhere.
+
+
+## iter441–442 additions (2026-12-09)
+
+**Multi-organisation**: sessions are kept per organisation so two can be open in
+one browser; an address belonging to another organisation shows its sign-in page
+instead of bouncing back; one email in two organisations either opens its own by
+password or asks which, with no session issued until chosen.
+
+**Shipment invoices**: used goods are valued at the lowest price the same item was
+declared at in an earlier consignment (check first, then apply), the invoice is
+built from what is packed with every line editable, printed in US dollars, and is
+customs paperwork only — it never posts to the books.

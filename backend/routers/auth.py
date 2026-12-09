@@ -398,11 +398,33 @@ async def login(data: UserLogin, request: Request) -> dict:
         # whichever row Mongo happens to return first — otherwise only one of
         # them could ever sign in on a shared hostname.
         candidates = await raw_db.users.find(identity_query).to_list(20)
-    user = None
-    for candidate in candidates:
-        if verify_password(data.password, candidate.get("password_hash", "")):
-            user = candidate
-            break
+    matched = [c for c in candidates
+               if verify_password(data.password, c.get("password_hash", ""))]
+    if data.organization and matched:
+        wanted = data.organization.strip().lower()
+        with org_bypass():
+            chosen = await raw_db.organizations.find_one(
+                {"$or": [{"id": data.organization}, {"slug": wanted}]}, {"_id": 0, "id": 1})
+        if not chosen:
+            raise HTTPException(status_code=404, detail="No such organisation")
+        matched = [c for c in matched if c.get("organization_id") == chosen["id"]]
+        if not matched:
+            raise HTTPException(status_code=401, detail="Those details do not open that organisation")
+    elif len(matched) > 1 and not host_org:
+        # The same address really does belong to two different people in two
+        # organisations. Taking whichever row came back first put one of them
+        # into the other's organisation, so let them say which is theirs.
+        with org_bypass():
+            orgs = await raw_db.organizations.find(
+                {"id": {"$in": [c.get("organization_id") for c in matched]},
+                 "status": {"$ne": "suspended"}},
+                {"_id": 0, "id": 1, "name": 1, "slug": 1},
+            ).to_list(20)
+        if len(orgs) > 1:
+            return {"requires_org_selection": True, "organizations": orgs,
+                    "reauth_required": True,
+                    "message": "This email is used in more than one organisation — choose yours"}
+    user = matched[0] if matched else None
     if user is None and candidates:
         user = candidates[0]  # fall through to the normal failure path below
     now_iso = datetime.now(timezone.utc).isoformat()

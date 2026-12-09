@@ -25,6 +25,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [passkeyLoading, setPasskeyLoading] = useState(false);
   const [orgChoices, setOrgChoices] = useState(null);
+  const [orgReauth, setOrgReauth] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -33,7 +34,13 @@ export default function LoginPage() {
     try {
       const result = await login(identifier, password, totpCode || null);
       if (result.requires_2fa) { setNeeds2FA(true); toast.info('Enter your authenticator code'); setLoading(false); return; }
-      if (result.requires_org_selection) { setOrgChoices(result.organizations); setLoading(false); return; }
+      if (result.requires_org_selection) {
+        setOrgChoices(result.organizations);
+        setOrgReauth(!!result.reauth_required);
+        if (result.message) toast.info(result.message);
+        setLoading(false);
+        return;
+      }
       navigate(landingRouteFor(result.user));
     } catch (err) {
       const detail = err.response?.data?.detail || err.message || 'Invalid credentials';
@@ -45,6 +52,17 @@ export default function LoginPage() {
   const handleEnterOrg = async (org) => {
     setLoading(true);
     try {
+      // Same email in two organisations: the password has to be checked against
+      // the organisation they picked, so sign in again with it named.
+      if (orgReauth) {
+        const result = await login(identifier, password, totpCode || null, org.id);
+        if (org.slug && org.slug !== getOrgSlug()) {
+          goToOrg(org.slug, landingRouteFor(result.user));
+          return;
+        }
+        navigate(landingRouteFor(result.user));
+        return;
+      }
       const me = await enterOrganization(org.id);
       // That organisation has its own address; if it is not the one we are on,
       // open it there so every link afterwards stays inside it.

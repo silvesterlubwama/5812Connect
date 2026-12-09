@@ -3883,3 +3883,60 @@ difference, a mixed basket leaves the sound lines alone, an ordinary sale is pas
 through untouched, and what posts to the ledger equals the sale total. Test fixtures
 now also remove the ledger entries they create, after test sales were found leaving
 orphaned journal entries behind (157 cleared).
+
+## iter441 — 2026-12-09 — Two organisations in one browser, and one email in two of them
+
+**Same email in two organisations** (`routers/auth.py`, `models.py`)
+- Sign-in used to take whichever matching row the database returned first, so one
+  of the two people could never get into their own organisation. Now every match
+  is checked: when two different passwords exist, each opens its own organisation;
+  when both people share a password, the sign-in asks which organisation is theirs
+  and hands out **no session until they choose** (`requires_org_selection` with
+  `reauth_required`). The chosen organisation is then named in the sign-in itself
+  (`organization`: slug or id), and a wrong password for the named organisation is
+  refused rather than falling through to the other one. Signing in on an
+  organisation's own web address still goes straight in, as before.
+
+**Two organisations open at once** (`services/secureStorage.js`, `App.js`)
+- Sessions are now kept per organisation (`5812_token:<slug>`), so a tab on one
+  organisation and a tab on another no longer sign each other out. Sessions saved
+  under the old single key are still honoured, so nobody is signed out by this.
+- Typing another organisation's address no longer bounces back to the one you were
+  last in. That redirect is gone: a tab pointed at an organisation this session does
+  not belong to signs out **locally** (that tab only) and shows that organisation's
+  sign-in page, leaving the other tab untouched.
+
+**Tests** — tests/test_iter441_same_email_two_orgs.py (5): each password opens its
+own organisation, a shared password asks which with no token issued, naming the
+organisation by id or slug signs into that one, a wrong password for the named
+organisation is refused, and an unknown organisation is not a way in. The earlier
+duplicate-email suite (iter431) still passes. Verified in the browser: tokens are
+stored per organisation and a second tab on another address shows a sign-in while
+the first tab stays signed in.
+
+## iter442 — 2026-12-09 — Shipment commercial invoices, valued off the lowest used price
+
+New `routers/shipments_pkg/invoices.py`, reached from **Commercial Invoice** on a
+shipment:
+- **Valuation run** (`POST /shipments/{id}/value-used`): every used line is priced
+  at the lowest that same item has been declared at in a previous consignment
+  (names matched loosely, so "office  CHAIR" and "Office chair" value the same).
+  It is a check by default — it reports what each line would become and where the
+  figure comes from — and only writes when applied, stamping the shipment it came
+  from. New goods are never re-valued, a line already at or below the lowest is
+  left alone, the shipment being valued is excluded from its own guide, and items
+  with no history are listed so they can be set by hand. Running it twice changes
+  nothing the second time.
+- **The invoice** (`POST/GET/PUT /shipments/{id}/invoice`): built from what is
+  actually packed, one line per item with HS code, condition, quantity and unit
+  value, in US dollars. Every line stays editable; line and invoice totals are
+  worked out on the server, not taken from the browser. Rebuilding keeps the same
+  invoice number, and an invoice can't be saved empty. Optional `?group=` scopes it
+  to one consignment, with that group's consignee on the face of it.
+- **Printing** (`GET /shipments/{id}/invoice.pdf`): the saved invoice exactly as
+  edited, with the totals row and a note that the values are the lowest recorded
+  for used goods. Customs paperwork only — nothing posts to the books, as asked.
+
+**Tests** — tests/test_iter442_shipment_invoice_valuation.py (7). Driven in the
+browser on the real 391-line container: built ($48,051.98), edited a unit value,
+saw the total re-figure to $40,230.98, saved, and printed a 15-page PDF.
