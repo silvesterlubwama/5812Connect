@@ -25,19 +25,24 @@ from ._common import (
     _full_description,
     _vehicle_ids,
     _needs_vehicle_ids,
+    _item_thumbnails,
 )
+from base64 import b64encode
 from html import escape
 
 router = APIRouter(prefix="/api", tags=["shipments"])
 
 
 @router.get("/shipments/{shipment_id}/manifest.pdf")
-async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, current_user: dict = Depends(require_admin)):
+async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, photos: int = 0, current_user: dict = Depends(require_admin)):
     """Server-rendered printable customs manifest PDF.
 
     Optional query param `group=<manifest_group_id>` scopes the PDF to a single
     sub-consignment (e.g. "Lubwama Household Relocation").  Use `group=unassigned`
     for items not tagged with any group.  No `group` = the whole container.
+
+    `photos=1` adds a picture column so whoever checks the container can match
+    item to line at a glance.
 
     Items are sorted by box number (Box 1 → Box 10 → un-boxed) so packers
     can walk down the container and check off one full box at a time.
@@ -51,6 +56,7 @@ async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, c
     # a full box at a time.
     items = _sort_items_by_box(items, s.get("packing_units") or [])
     packing_units = s.get("packing_units") or []
+    thumbs = await _item_thumbnails(items) if photos else {}
     shipment_title = s.get("name", "")
     heading = shipment_title
     if group_meta:
@@ -80,7 +86,16 @@ async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, c
         rows_html += (
             f"<tr>"
             f"<td class='n'>{i}</td>"
-            f"<td><div class='iname'>{escape(it.get('name') or '')}</div>{desc_html}{vid_html}</td>"
+            + (
+                f"<td class='pic'>"
+                + (
+                    f"<img src='data:image/jpeg;base64,{b64encode(thumbs[it['id']]).decode()}' />"
+                    if thumbs.get(it.get("id")) else "<span class='nopic'>—</span>"
+                )
+                + "</td>"
+                if photos else ""
+            )
+            + f"<td><div class='iname'>{escape(it.get('name') or '')}</div>{desc_html}{vid_html}</td>"
             f"<td class='hs'>{escape(it.get('hs_code') or '—')}</td>"
             f"<td class='loc'>{_loc_str(it, packing_units)}</td>"
             f"<td class='c'><span class='cond {it.get('condition','used')}'>{(it.get('condition') or 'used').upper()}</span></td>"
@@ -91,8 +106,9 @@ async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, c
             f"<td class='n'>{unit_usd * qty:,.2f}</td>"
             f"</tr>"
         )
+    col_count = 11 if photos else 10
     if not rows_html:
-        rows_html = "<tr><td colspan='10' style='text-align:center;color:#94a3b8;padding:24px'>No items in this manifest</td></tr>"
+        rows_html = f"<tr><td colspan='{col_count}' style='text-align:center;color:#94a3b8;padding:24px'>No items in this manifest</td></tr>"
     total_items = sum(int(it.get("qty_acquired") or 0) for it in items)
     total_weight = sum(float(it.get("weight_kg") or 0) * int(it.get("qty_acquired") or 0) for it in items)
     total_value = sum(float(it.get("value_usd") or 0) * int(it.get("qty_acquired") or 0) for it in items)
@@ -124,9 +140,9 @@ async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, c
   </div>
   {consignee_html}
   <table>
-    <thead><tr><th class='n' style='width:28px'>#</th><th>Item &amp; description</th><th style='width:70px'>HS Code</th><th style='width:130px'>Location</th><th class='c' style='width:62px'>Condition</th><th class='n' style='width:42px'>Qty</th><th class='n' style='width:58px'>Unit kg</th><th class='n' style='width:66px'>Est. kg</th><th class='n' style='width:62px'>Unit USD</th><th class='n' style='width:74px'>Value USD</th></tr></thead>
+    <thead><tr><th class='n' style='width:28px'>#</th>{"<th style='width:62px'>Photo</th>" if photos else ""}<th>Item &amp; description</th><th style='width:70px'>HS Code</th><th style='width:105px'>Location</th><th class='c' style='width:62px'>Condition</th><th class='n' style='width:42px'>Qty</th><th class='n' style='width:58px'>Unit kg</th><th class='n' style='width:66px'>Est. kg</th><th class='n' style='width:62px'>Unit USD</th><th class='n' style='width:74px'>Value USD</th></tr></thead>
     <tbody>{rows_html}</tbody>
-    <tfoot><tr><td></td><td>Totals — {len(items)} line items</td><td></td><td></td><td></td><td class='n'>{total_items:,}</td><td></td><td class='n'>{total_weight:,.2f}</td><td></td><td class='n'>{total_value:,.2f}</td></tr></tfoot>
+    <tfoot><tr><td></td>{"<td></td>" if photos else ""}<td>Totals — {len(items)} line items</td><td></td><td></td><td></td><td class='n'>{total_items:,}</td><td></td><td class='n'>{total_weight:,.2f}</td><td></td><td class='n'>{total_value:,.2f}</td></tr></tfoot>
   </table>
   <p class='meta' style='margin-top:8mm; text-align:center'>Weights are estimates (unit weight × quantity). Values are declared in US dollars. HS codes are 6-digit WCO Harmonized System classifications. Country-specific 8/10-digit suffixes must be applied at destination customs.</p>
 </body></html>"""

@@ -3974,3 +3974,32 @@ All description text is HTML-escaped before rendering.
 391-line container: added a Toyota Hiace with the numbers only in the notes and the
 manifest printed them; then typed a description + engine/chassis in the item dialog, saved,
 re-printed and read both back out of the 32-page PDF (test data removed afterwards).
+
+---
+
+## iter 444 — 2026-12-12 — Manifest spreadsheet + photo manifest
+
+- **Spreadsheet for the clearing agent** (`GET /shipments/{id}/manifest.xlsx`, new
+  `routers/shipments_pkg/exports.py`): the same lines as the printed manifest, in an
+  Excel workbook the agent can work in. Columns: #, Photo, Item, Description, HS Code,
+  Condition, Location, Qty, Unit kg, Est. weight kg, Unit USD, Line value USD, Engine/motor
+  no., Chassis no., VIN, PVoC, Photo link. Quantity, unit weight and unit value are real
+  numbers in editable cells; the line weight, line value and the totals row are live
+  formulas (`=H6*I6`, `=SUM(...)`) so the agent's edits re-figure themselves. Header row is
+  frozen and styled, columns sized, descriptions wrap, photo links are clickable. `?group=`
+  scopes it to one consignment (with that consignee in the header), `?photos=1` embeds a
+  thumbnail of each item in the Photo column.
+- **Photo manifest** (`GET /shipments/{id}/manifest.pdf?photos=1`): adds a picture column
+  to the printed manifest so whoever checks the container can match item to line.
+- **Thumbnails** (`_item_thumbnails` in `_common.py`): reads pod-disk uploads directly,
+  pulls `/api/storage/...` objects through the storage client and fetches remote URLs over
+  HTTP, 8 at a time, shrinking each to a 90px JPEG with Pillow in a worker thread. A photo
+  that 404s, times out or won't decode is simply left out — a bad picture never stops a
+  manifest printing.
+- **UI**: the Print Manifest menu now reads "All items (whole container)", "PDF with item
+  photos", then a "For the clearing agent" section with "Spreadsheet (Excel)" and
+  "Spreadsheet with photos", plus a per-group spreadsheet entry for each manifest group.
+
+**Tests** — tests/test_iter444_manifest_spreadsheet.py (7). On the real 391-line container:
+plain spreadsheet 0.4s / 46KB, with photos 3.7s with all 40 thumbnails embedded, photo PDF
+9.8s / 47 pages. Menu driven in the browser and the download captured.

@@ -475,6 +475,69 @@ def _vehicle_ids(it: dict) -> dict:
     return out
 
 
+def _item_photo_url(it: dict) -> str:
+    """The one photo that represents this line, if it has one."""
+    url = (it.get("photo_url") or "").strip()
+    if url:
+        return url
+    for u in (it.get("image_urls") or []):
+        if u:
+            return str(u).strip()
+    return ""
+
+
+async def _item_thumbnails(items: list, box: int = 90, limit: int = 600) -> dict:
+    """Small JPEG thumbnails keyed by item id, for the photo manifest.
+
+    Reads pod-disk uploads directly and fetches cloud / remote photos over
+    HTTP, a few at a time. Anything that fails or times out is simply left
+    out — a missing picture must never stop a manifest printing.
+    """
+    from io import BytesIO
+    targets = [(it["id"], _item_photo_url(it)) for it in items if it.get("id") and _item_photo_url(it)][:limit]
+    if not targets:
+        return {}
+    out: dict = {}
+    sem = asyncio.Semaphore(8)
+
+    def _shrink(raw: bytes):
+        from PIL import Image
+        img = Image.open(BytesIO(raw))
+        img = img.convert("RGB")
+        img.thumbnail((box, box))
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=72)
+        return buf.getvalue()
+
+    async def one(item_id: str, url: str):
+        async with sem:
+            try:
+                if url.startswith("/api/uploads/"):
+                    from upload_helper import UPLOAD_ROOT
+                    path = os.path.join(UPLOAD_ROOT, url[len("/api/uploads/"):])
+                    if not os.path.isfile(path):
+                        return
+                    raw = await asyncio.to_thread(lambda: open(path, "rb").read())
+                elif url.startswith("/api/storage/"):
+                    from storage import get_object
+                    raw, _ct = await asyncio.to_thread(get_object, url[len("/api/storage/"):])
+                elif url.startswith("http://") or url.startswith("https://"):
+                    import httpx
+                    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as c:
+                        r = await c.get(url)
+                    if r.status_code != 200 or len(r.content) > 8_000_000:
+                        return
+                    raw = r.content
+                else:
+                    return
+                out[item_id] = await asyncio.to_thread(_shrink, raw)
+            except Exception as e:  # noqa: BLE001 — a bad photo is not a reason to fail the export
+                logger.info(f"manifest thumbnail skipped for {item_id}: {e}")
+
+    await asyncio.gather(*[one(i, u) for i, u in targets])
+    return out
+
+
 def _needs_vehicle_ids(it: dict) -> bool:
     """Only true motor vehicles (cars, buses, trucks, motorcycles, boats) —
     customs demands an engine number for these, so the manifest says so even
@@ -557,6 +620,9 @@ tfoot td { font-weight: 700; background: #f8fafc; border-top: 2px solid #0f172a;
 .iname { font-weight: 600; }
 .desc { font-size: 9.5px; color: #475569; margin-top: 2px; }
 .vid { font-size: 9.5px; color: #0f172a; margin-top: 2px; background: #eef2ff; border-left: 2px solid #4f46e5; padding: 1px 5px; }
+td.pic { text-align: center; padding: 3px; }
+td.pic img { max-width: 54px; max-height: 54px; border-radius: 3px; }
+.nopic { color: #cbd5e1; font-size: 10px; }
 """
 
 

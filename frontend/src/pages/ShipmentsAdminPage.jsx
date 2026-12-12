@@ -558,9 +558,12 @@ export default function ShipmentsAdminPage() {
   };
 
   // ─── Download printable customs manifest / invoice PDFs ─────────
-  const downloadPdf = async (kind, gid) => {
+  const downloadPdf = async (kind, gid, opts = {}) => {
     const path = kind === 'invoice' ? 'commercial-invoice.pdf' : 'manifest.pdf';
-    const qs = gid ? `?group=${encodeURIComponent(gid)}` : '';
+    const params = [];
+    if (gid) params.push(`group=${encodeURIComponent(gid)}`);
+    if (opts.photos) params.push('photos=1');
+    const qs = params.length ? `?${params.join('&')}` : '';
     try {
       const r = await api.get(`/shipments/${selectedId}/${path}${qs}`, { responseType: 'blob' });
       const blob = new Blob([r.data], { type: 'application/pdf' });
@@ -574,8 +577,34 @@ export default function ShipmentsAdminPage() {
       toast.success(`${kind === 'invoice' ? 'Invoice' : 'Manifest'} downloaded`);
     } catch (e) { toast.error(await blobErrorMessage(e, 'PDF generation failed')); }
   };
-  const downloadManifest = (gid) => downloadPdf('manifest', gid);
+  const downloadManifest = (gid, opts) => downloadPdf('manifest', gid, opts);
   const downloadInvoice = (gid) => downloadPdf('invoice', gid);
+  // iter 444 — the same manifest as a spreadsheet the clearing agent can work in.
+  const [xlsxBusy, setXlsxBusy] = useState(false);
+  const downloadManifestXlsx = async (gid, withPhotos) => {
+    const params = [];
+    if (gid) params.push(`group=${encodeURIComponent(gid)}`);
+    if (withPhotos) params.push('photos=1');
+    const qs = params.length ? `?${params.join('&')}` : '';
+    setXlsxBusy(true);
+    const toastId = toast.loading(withPhotos ? 'Building spreadsheet with photos…' : 'Building spreadsheet…');
+    try {
+      const r = await api.get(`/shipments/${selectedId}/manifest.xlsx${qs}`, { responseType: 'blob' });
+      const blob = new Blob([r.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const groupSuffix = gid && gid !== 'unassigned'
+        ? '_' + (selected?.manifest_groups || []).find(g => g.id === gid)?.name?.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40)
+        : (gid === 'unassigned' ? '_unassigned' : '');
+      a.download = `manifest-${(selected?.name || 'shipment').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40)}${groupSuffix}.xlsx`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success('Spreadsheet downloaded', { id: toastId });
+    } catch (e) {
+      toast.error(await blobErrorMessage(e, 'Spreadsheet generation failed'), { id: toastId });
+    } finally { setXlsxBusy(false); }
+  };
   // iter 262 — Printable 3-view container schematic (Top / Side / Front).
   const downloadSchematic = async () => {
     try {
@@ -925,10 +954,26 @@ export default function ShipmentsAdminPage() {
                 <DropdownMenuItem onClick={() => downloadManifest(null)} data-testid="ship-manifest-all">
                   <Download size={12} className="mr-2" /> All items (whole container)
                 </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => downloadManifest(null, { photos: true })} data-testid="ship-manifest-photos">
+                  <ImageIcon size={12} className="mr-2" /> PDF with item photos
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>For the clearing agent</DropdownMenuLabel>
+                <DropdownMenuItem disabled={xlsxBusy} onClick={() => downloadManifestXlsx(null, false)} data-testid="ship-manifest-xlsx">
+                  <FileSpreadsheet size={12} className="mr-2" /> Spreadsheet (Excel)
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={xlsxBusy} onClick={() => downloadManifestXlsx(null, true)} data-testid="ship-manifest-xlsx-photos">
+                  <FileSpreadsheet size={12} className="mr-2" /> Spreadsheet with photos
+                </DropdownMenuItem>
                 {(selected.manifest_groups || []).length > 0 && <DropdownMenuSeparator />}
                 {(selected.manifest_groups || []).map(g => (
                   <DropdownMenuItem key={g.id} onClick={() => downloadManifest(g.id)} data-testid={`ship-manifest-grp-${g.id}`}>
                     <FileText size={12} className="mr-2" /> {g.name}
+                  </DropdownMenuItem>
+                ))}
+                {(selected.manifest_groups || []).map(g => (
+                  <DropdownMenuItem key={`${g.id}-xlsx`} disabled={xlsxBusy} onClick={() => downloadManifestXlsx(g.id, false)} data-testid={`ship-manifest-xlsx-grp-${g.id}`}>
+                    <FileSpreadsheet size={12} className="mr-2" /> {g.name} — spreadsheet
                   </DropdownMenuItem>
                 ))}
                 {(selected.items || []).some(i => !i.manifest_group_id) && (selected.manifest_groups || []).length > 0 && (
