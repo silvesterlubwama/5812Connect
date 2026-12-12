@@ -84,6 +84,14 @@ def _normalise_item(data: dict, units: str = "metric") -> dict:
         "manifest_group_id": data.get("manifest_group_id") or None,
         "value_usd": max(0, float(data.get("value_usd") or 0)),
         "notes": (data.get("notes") or "")[:500],
+        # Full customs description — what the manifest prints under the short
+        # item name (make, model, material, contents...). Falls back to notes.
+        "description": (data.get("description") or "")[:800],
+        # Vehicles: identifiers customs asks for. Either typed in by the
+        # operator or lifted out of the description/notes by _vehicle_ids().
+        "engine_number": (data.get("engine_number") or "").strip().upper()[:40],
+        "chassis_number": (data.get("chassis_number") or "").strip().upper()[:40],
+        "vin": (data.get("vin") or "").strip().upper()[:40],
         "priority": priority,
         "pallet_id": data.get("pallet_id") or None,
         # iter223 — polymorphic packing units (pallet/box/tote/crate) with
@@ -389,6 +397,122 @@ def _loc_str(it: dict, packing_units: Optional[list] = None) -> str:
     return " · ".join(parts) or "—"
 
 
+# ── Manifest detail helpers (iter 443) ────────────────────────────
+# The manifest must carry the FULL description customs needs, plus the
+# engine / motor number for anything that drives.
+
+_VEHICLE_HS_PREFIXES = ("87", "8407", "8408", "8702", "8703", "8704", "8711", "8716", "8901", "8903")
+_VEHICLE_WORDS = (
+    "vehicle", "motor vehicle", "car", "saloon", "sedan", "truck", "lorry", "pickup",
+    "pick-up", "van", "minibus", "bus", "coaster", "ambulance", "tractor", "trailer",
+    "motorcycle", "motorbike", "motor bike", "scooter", "boda", "quad bike", "atv",
+    "forklift", "engine", "outboard", "generator", "suv", "4x4", "jeep",
+)
+_ENGINE_RE = re.compile(
+    r"\b(?:engine|motor)\b\s*(?:no\.?|number|num|nr|#|id)?\s*[:#\-=]?\s*([A-Z0-9][A-Z0-9\-]{3,19})",
+    re.I,
+)
+_CHASSIS_RE = re.compile(
+    r"\b(?:chassis|frame)\b\s*(?:no\.?|number|num|nr|#|id)?\s*[:#\-=]?\s*([A-Z0-9][A-Z0-9\-]{3,19})",
+    re.I,
+)
+_VIN_LABELLED_RE = re.compile(r"\bvin\s*(?:no\.?|number|#)?\s*[:#\-=]?\s*([A-HJ-NPR-Z0-9]{17})\b", re.I)
+_VIN_BARE_RE = re.compile(r"\b([A-HJ-NPR-Z0-9]{17})\b")
+
+
+def _item_haystack(it: dict) -> str:
+    return " ".join(str(it.get(k) or "") for k in ("name", "category", "description", "notes"))
+
+
+def _is_vehicle(it: dict) -> bool:
+    """True when the line looks like something with an engine in it."""
+    hs = re.sub(r"\D", "", str(it.get("hs_code") or ""))
+    if hs and (hs.startswith(_VEHICLE_HS_PREFIXES[0]) or hs[:4] in _VEHICLE_HS_PREFIXES):
+        return True
+    if it.get("engine_number") or it.get("chassis_number") or it.get("vin"):
+        return True
+    text = _item_haystack(it).lower()
+    return any(re.search(rf"\b{re.escape(w)}\b", text) for w in _VEHICLE_WORDS)
+
+
+def _vehicle_ids(it: dict) -> dict:
+    """Engine / chassis / VIN for a vehicle line.
+
+    Uses the typed-in fields first; otherwise reads them out of the
+    description or notes ("Engine no. 4D56-1234567, chassis KE70-998877").
+    Returns {} when the line isn't a vehicle or nothing can be found.
+    """
+    if not _is_vehicle(it):
+        return {}
+    text = _item_haystack(it)
+    out = {}
+    engine = (it.get("engine_number") or "").strip()
+    chassis = (it.get("chassis_number") or "").strip()
+    vin = (it.get("vin") or "").strip()
+    if not engine:
+        m = _ENGINE_RE.search(text)
+        engine = m.group(1) if m and any(c.isdigit() for c in m.group(1)) else ""
+    if not chassis:
+        m = _CHASSIS_RE.search(text)
+        chassis = m.group(1) if m and any(c.isdigit() for c in m.group(1)) else ""
+    if not vin:
+        m = _VIN_LABELLED_RE.search(text)
+        if m:
+            vin = m.group(1)
+        else:
+            # A bare 17-character VIN only counts if it isn't the chassis we
+            # already picked up (many imports write the VIN as the chassis).
+            for cand in _VIN_BARE_RE.findall(text.upper()):
+                if cand.upper() != chassis.upper() and any(c.isdigit() for c in cand):
+                    vin = cand
+                    break
+    if engine:
+        out["engine_number"] = engine.upper()[:40]
+    if chassis:
+        out["chassis_number"] = chassis.upper()[:40]
+    if vin:
+        out["vin"] = vin.upper()[:40]
+    return out
+
+
+def _needs_vehicle_ids(it: dict) -> bool:
+    """Only true motor vehicles (cars, buses, trucks, motorcycles, boats) —
+    customs demands an engine number for these, so the manifest says so even
+    when the number is missing. Lawn mowers and generators are spared."""
+    hs = re.sub(r"\D", "", str(it.get("hs_code") or ""))
+    return hs[:4] in ("8701", "8702", "8703", "8704", "8705", "8711", "8716", "8903")
+
+
+def _full_description(it: dict) -> str:
+    """Everything customs should read about the line, in one block."""
+    parts = []
+    desc = (it.get("description") or "").strip()
+    notes = (it.get("notes") or "").strip()
+    if desc:
+        parts.append(desc)
+    if notes and notes.lower() != desc.lower():
+        parts.append(notes)
+    extras = []
+    if it.get("category"):
+        extras.append(str(it["category"]))
+    if it.get("author"):
+        extras.append(f"Author: {it['author']}")
+    if it.get("publisher"):
+        extras.append(f"Publisher: {it['publisher']}")
+    if it.get("isbn"):
+        extras.append(f"ISBN {it['isbn']}")
+    if it.get("upc"):
+        extras.append(f"UPC {it['upc']}")
+    d = it.get("dims_cm") or {}
+    if any(float(d.get(k) or 0) > 0 for k in ("length", "width", "height")):
+        extras.append(
+            f"{float(d.get('length') or 0):.0f}×{float(d.get('width') or 0):.0f}×{float(d.get('height') or 0):.0f} cm"
+        )
+    if extras:
+        parts.append(" · ".join(extras))
+    return "\n".join(parts)
+
+
 def _resolve_group(shipment: dict, group_id: Optional[str]):
     """Resolve a ?group= query param → filtered items + group metadata."""
     items = shipment.get("items") or []
@@ -430,6 +554,9 @@ td.c { text-align: center; }
 .pvoc { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 9px; font-weight: 700; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
 tr.pvoc-row td { background: #fef2f2; }
 tfoot td { font-weight: 700; background: #f8fafc; border-top: 2px solid #0f172a; }
+.iname { font-weight: 600; }
+.desc { font-size: 9.5px; color: #475569; margin-top: 2px; }
+.vid { font-size: 9.5px; color: #0f172a; margin-top: 2px; background: #eef2ff; border-left: 2px solid #4f46e5; padding: 1px 5px; }
 """
 
 

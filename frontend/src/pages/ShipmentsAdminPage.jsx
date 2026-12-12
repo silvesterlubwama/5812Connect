@@ -312,6 +312,10 @@ export default function ShipmentsAdminPage() {
             height: parseFloat(r.height_cm || r.height || 0) || 0,
           },
           notes: (r.notes || '').toString().trim(),
+          description: (r.description || r.full_description || '').toString().trim(),
+          engine_number: (r.engine_number || r.engine_no || r.motor_number || '').toString().trim(),
+          chassis_number: (r.chassis_number || r.chassis_no || '').toString().trim(),
+          vin: (r.vin || '').toString().trim(),
         })).filter(r => r.name);
         setCsvRows(rows);
         if (rows.length === 0) toast.error('No valid rows found — make sure your CSV has a "name" column');
@@ -334,7 +338,7 @@ export default function ShipmentsAdminPage() {
   };
 
   const downloadCsvTemplate = () => {
-    const csv = 'name,category,qty_needed,qty_acquired,weight_kg,length_cm,width_cm,height_cm,value_usd,priority,notes\nSchool backpack,School,50,0,1.2,45,30,15,25,high,"Sturdy material please"\nMosquito net,Medical,100,0,0.3,30,20,5,8,urgent,Family-size only\n';
+    const csv = 'name,category,qty_needed,qty_acquired,weight_kg,length_cm,width_cm,height_cm,value_usd,priority,notes,description,engine_number,chassis_number,vin\nSchool backpack,School,50,0,1.2,45,30,15,25,high,"Sturdy material please","Canvas backpack, two compartments",,,\nToyota Hiace van,Vehicle,1,1,1800,538,188,199,4500,high,,"2008 Toyota Hiace minibus, diesel, right-hand drive",2KD-1234567,KDH205-0098776,\n';
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -448,6 +452,10 @@ export default function ShipmentsAdminPage() {
         y_cm: Number(editingItem.y_cm) || 0,
         z_cm: Number(editingItem.z_cm) || 0,
         notes: editingItem.notes || '',
+        description: editingItem.description || '',
+        engine_number: editingItem.engine_number || '',
+        chassis_number: editingItem.chassis_number || '',
+        vin: editingItem.vin || '',
         condition: editingItem.condition || 'used',
         hs_code: (editingItem.hs_code || '').trim(),
         manifest_group_id: editingItem.manifest_group_id || null,
@@ -1667,6 +1675,42 @@ export default function ShipmentsAdminPage() {
               <div className="space-y-1"><Label className="text-xs">Notes</Label>
                 <Textarea rows={2} value={editingItem.notes || ''} onChange={e => setEditingItem({ ...editingItem, notes: e.target.value })} />
               </div>
+              <div className="space-y-1"><Label className="text-xs">Full description (prints on the manifest)</Label>
+                <Textarea
+                  rows={3}
+                  value={editingItem.description || ''}
+                  onChange={e => setEditingItem({ ...editingItem, description: e.target.value })}
+                  placeholder="Make, model, year, material, contents — everything customs should read"
+                  data-testid="ship-edit-item-description"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Vehicle identifiers (only needed for anything with an engine)</Label>
+                <div className="grid grid-cols-3 gap-2">
+                  <Input
+                    value={editingItem.engine_number || ''}
+                    onChange={e => setEditingItem({ ...editingItem, engine_number: e.target.value })}
+                    placeholder="Engine / motor no."
+                    className="font-mono text-xs"
+                    data-testid="ship-edit-item-engine"
+                  />
+                  <Input
+                    value={editingItem.chassis_number || ''}
+                    onChange={e => setEditingItem({ ...editingItem, chassis_number: e.target.value })}
+                    placeholder="Chassis no."
+                    className="font-mono text-xs"
+                    data-testid="ship-edit-item-chassis"
+                  />
+                  <Input
+                    value={editingItem.vin || ''}
+                    onChange={e => setEditingItem({ ...editingItem, vin: e.target.value })}
+                    placeholder="VIN"
+                    className="font-mono text-xs"
+                    data-testid="ship-edit-item-vin"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">Leave blank and the manifest will read them out of the description or notes if they're written there.</p>
+              </div>
               <div className="flex gap-2 pt-2">
                 <Button variant="ghost" className="flex-1" onClick={() => setEditingItem(null)}>Cancel</Button>
                 <Button className="flex-1" onClick={saveItemEdit} data-testid="ship-edit-item-save">Save changes</Button>
@@ -1888,7 +1932,7 @@ export default function ShipmentsAdminPage() {
             <DialogTitle>Bulk import items from CSV</DialogTitle>
             <DialogDescription className="text-xs">
               Paste-friendly format. Required column: <code className="bg-muted px-1 rounded">name</code>.
-              Optional: <code className="bg-muted px-1 rounded">category, qty_needed, qty_acquired, weight_kg, length_cm, width_cm, height_cm, value_usd, priority, notes</code>.
+              Optional: <code className="bg-muted px-1 rounded">category, qty_needed, qty_acquired, weight_kg, length_cm, width_cm, height_cm, value_usd, priority, notes, description, engine_number, chassis_number, vin</code>.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 mt-2">

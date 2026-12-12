@@ -22,7 +22,11 @@ from ._common import (
     _loc_str,
     _resolve_group,
     _PDF_STYLES,
+    _full_description,
+    _vehicle_ids,
+    _needs_vehicle_ids,
 )
+from html import escape
 
 router = APIRouter(prefix="/api", tags=["shipments"])
 
@@ -53,18 +57,42 @@ async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, c
         heading = f"{shipment_title} · {group_meta.get('name', '')}"
     rows_html = ""
     for i, it in enumerate(items, 1):
+        qty = int(it.get("qty_acquired") or 0)
+        unit_kg = float(it.get("weight_kg") or 0)
+        unit_usd = float(it.get("value_usd") or 0)
+        desc = _full_description(it)
+        desc_html = (
+            f"<div class='desc'>{escape(desc).replace(chr(10), '<br/>')}</div>" if desc else ""
+        )
+        vids = _vehicle_ids(it)
+        vid_html = ""
+        if vids or _needs_vehicle_ids(it):
+            bits = []
+            if vids.get("engine_number"):
+                bits.append(f"Engine/motor no. <strong>{escape(vids['engine_number'])}</strong>")
+            if vids.get("chassis_number"):
+                bits.append(f"Chassis no. <strong>{escape(vids['chassis_number'])}</strong>")
+            if vids.get("vin"):
+                bits.append(f"VIN <strong>{escape(vids['vin'])}</strong>")
+            if not bits:
+                bits.append("Engine/motor no. <em>not recorded</em>")
+            vid_html = f"<div class='vid'>{' · '.join(bits)}</div>"
         rows_html += (
             f"<tr>"
             f"<td class='n'>{i}</td>"
-            f"<td>{(it.get('name') or '')[:80]}</td>"
-            f"<td class='hs'>{(it.get('hs_code') or '—')}</td>"
+            f"<td><div class='iname'>{escape(it.get('name') or '')}</div>{desc_html}{vid_html}</td>"
+            f"<td class='hs'>{escape(it.get('hs_code') or '—')}</td>"
             f"<td class='loc'>{_loc_str(it, packing_units)}</td>"
             f"<td class='c'><span class='cond {it.get('condition','used')}'>{(it.get('condition') or 'used').upper()}</span></td>"
-            f"<td class='n'>{it.get('qty_acquired', 0)}</td>"
+            f"<td class='n'>{qty}</td>"
+            f"<td class='n'>{unit_kg:,.2f}</td>"
+            f"<td class='n'>{unit_kg * qty:,.2f}</td>"
+            f"<td class='n'>{unit_usd:,.2f}</td>"
+            f"<td class='n'>{unit_usd * qty:,.2f}</td>"
             f"</tr>"
         )
     if not rows_html:
-        rows_html = "<tr><td colspan='6' style='text-align:center;color:#94a3b8;padding:24px'>No items in this manifest</td></tr>"
+        rows_html = "<tr><td colspan='10' style='text-align:center;color:#94a3b8;padding:24px'>No items in this manifest</td></tr>"
     total_items = sum(int(it.get("qty_acquired") or 0) for it in items)
     total_weight = sum(float(it.get("weight_kg") or 0) * int(it.get("qty_acquired") or 0) for it in items)
     total_value = sum(float(it.get("value_usd") or 0) * int(it.get("qty_acquired") or 0) for it in items)
@@ -96,10 +124,11 @@ async def shipment_manifest_pdf(shipment_id: str, group: Optional[str] = None, c
   </div>
   {consignee_html}
   <table>
-    <thead><tr><th class='n' style='width:32px'>#</th><th>Item</th><th style='width:80px'>HS Code</th><th style='width:180px'>Location</th><th class='c' style='width:70px'>Condition</th><th class='n' style='width:60px'>Qty</th></tr></thead>
+    <thead><tr><th class='n' style='width:28px'>#</th><th>Item &amp; description</th><th style='width:70px'>HS Code</th><th style='width:130px'>Location</th><th class='c' style='width:62px'>Condition</th><th class='n' style='width:42px'>Qty</th><th class='n' style='width:58px'>Unit kg</th><th class='n' style='width:66px'>Est. kg</th><th class='n' style='width:62px'>Unit USD</th><th class='n' style='width:74px'>Value USD</th></tr></thead>
     <tbody>{rows_html}</tbody>
+    <tfoot><tr><td></td><td>Totals — {len(items)} line items</td><td></td><td></td><td></td><td class='n'>{total_items:,}</td><td></td><td class='n'>{total_weight:,.2f}</td><td></td><td class='n'>{total_value:,.2f}</td></tr></tfoot>
   </table>
-  <p class='meta' style='margin-top:8mm; text-align:center'>HS codes are 6-digit WCO Harmonized System classifications. Country-specific 8/10-digit suffixes must be applied at destination customs.</p>
+  <p class='meta' style='margin-top:8mm; text-align:center'>Weights are estimates (unit weight × quantity). Values are declared in US dollars. HS codes are 6-digit WCO Harmonized System classifications. Country-specific 8/10-digit suffixes must be applied at destination customs.</p>
 </body></html>"""
     from weasyprint import HTML
     from starlette.responses import StreamingResponse

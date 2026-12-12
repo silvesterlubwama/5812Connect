@@ -3940,3 +3940,37 @@ shipment:
 **Tests** — tests/test_iter442_shipment_invoice_valuation.py (7). Driven in the
 browser on the real 391-line container: built ($48,051.98), edited a unit value,
 saw the total re-figure to $40,230.98, saved, and printed a 15-page PDF.
+
+---
+
+## iter 443 — 2026-12-12 — Manifest export: full descriptions, weights, values, engine numbers
+
+The container manifest (`GET /shipments/{id}/manifest.pdf`, "Print Manifest") used to
+print only item name (cut at 80 characters), HS code, location, condition and quantity.
+It now carries everything customs reads:
+
+- **Full item description** — the short name in bold with the whole description beneath
+  it, no truncation, followed by notes (skipped when it just repeats the description) and
+  the attributes already on file: category, author, publisher, ISBN, UPC and the item's
+  L×W×H in cm. A new `description` field (800 chars) was added to shipment items, editable
+  in the item dialog and accepted by the CSV import (`description` / `full_description`).
+- **Estimated weights and values per line** — unit kg, estimated line kg (unit × qty),
+  unit USD and line value USD, with a totals row (line items, units, total kg, total USD)
+  repeated at the foot of every page. Footnote states weights are estimates and values are
+  declared in US dollars.
+- **Engine / motor number for vehicles** — new `engine_number`, `chassis_number` and `vin`
+  fields on items, typed in the item dialog or imported from CSV. When they are blank the
+  manifest reads them out of the description or notes ("Engine no. 2KD-1234567, chassis
+  KDH205-0098776"), including a bare 17-character VIN. Typed values always win over text.
+  True motor vehicles (HS 8701-8705, 8711, 8716, 8903) print "Engine/motor no. not
+  recorded" when nothing can be found, so customs sees the gap; lawn mowers, generators
+  and outboards are not nagged. Non-vehicles print no identifier line at all.
+
+Helpers live in `routers/shipments_pkg/_common.py` (`_full_description`, `_vehicle_ids`,
+`_is_vehicle`, `_needs_vehicle_ids`); the PDF itself in `routers/shipments_pkg/pdfs.py`.
+All description text is HTML-escaped before rendering.
+
+**Tests** — tests/test_iter443_manifest_detail.py (11). Verified end to end on the real
+391-line container: added a Toyota Hiace with the numbers only in the notes and the
+manifest printed them; then typed a description + engine/chassis in the item dialog, saved,
+re-printed and read both back out of the 32-page PDF (test data removed afterwards).

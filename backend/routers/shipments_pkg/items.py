@@ -230,6 +230,7 @@ async def update_item(shipment_id: str, item_id: str, data: dict, current_user: 
                # iter 254 — rotation around vertical axis (degrees)
                "rotation_deg",
                "hs_code", "hs_code_reason", "condition",
+               "description", "engine_number", "chassis_number", "vin",
                "manifest_group_id", "requires_pvoc", "pvoc_reason",
                "packing_unit_id", "suitcase_id", "passenger_id"}
     set_ops = {}
@@ -256,6 +257,10 @@ async def update_item(shipment_id: str, item_id: str, data: dict, current_user: 
             set_ops[f"items.$.{k}"] = p if p in VALID_PRIORITIES else "normal"
         elif k == "requires_pvoc":
             set_ops[f"items.$.{k}"] = bool(v)
+        elif k in ("engine_number", "chassis_number", "vin"):
+            set_ops[f"items.$.{k}"] = (v or "").strip().upper()[:40]
+        elif k == "description":
+            set_ops[f"items.$.{k}"] = (v or "")[:800]
         elif k == "manifest_group_id":
             # Empty string / null → clear the group
             set_ops[f"items.$.{k}"] = v if v else None
